@@ -1272,6 +1272,12 @@ func openAICompatStreamDataError(payload []byte, eventName string) (statusErr, b
 	if status < http.StatusBadRequest || status > 599 {
 		status = http.StatusBadGateway
 	}
+	// A 429 carried inside an accepted stream is the same failure as an HTTP
+	// 429: a concurrency or rate limit retries shortly, a usage limit stays a
+	// quota cooldown.
+	if status == http.StatusTooManyRequests {
+		return openAICompatStatusErrorAt(status, nil, payload, time.Now()), true
+	}
 	return statusErr{code: status, msg: string(payload)}, true
 }
 
@@ -1372,11 +1378,81 @@ func newGeminiTranslatedClaudeErrorStatusErr(msg string) statusErr {
 const openAICompatTPMFallbackRetryAfter = time.Minute
 
 func newOpenAICompatStatusError(status int, headers http.Header, body []byte) statusErr {
-	return statusErr{
+	return openAICompatStatusErrorAt(status, headers, body, time.Now())
+}
+
+// openAICompatStatusErrorAt classifies an upstream HTTP failure. A 429 is a
+// quota cooldown only when its body says the allowance is spent (a usage or
+// quota limit, the 5h/weekly/monthly windows). A concurrency limit, and any
+// other rate_limit_error that names no such limit, is a transient admission
+// rejection: it cools only the reporting model until the provider's
+// Retry-After (or the short default), and the credential's quota state is
+// left untouched. OpenCode Go answers a full workspace with exactly that
+// rate_limit_error and no reset time, which the quota path benched for hours.
+func openAICompatStatusErrorAt(status int, headers http.Header, body []byte, now time.Time) statusErr {
+	err := statusErr{
 		code:       status,
 		msg:        string(body),
-		retryAfter: openAICompatRetryAfter(status, headers, body, time.Now()),
+		retryAfter: openAICompatRetryAfter(status, headers, body, now),
 	}
+	if status == http.StatusTooManyRequests && !openAICompatUsageLimitBody(body) {
+		err.transientRateLimit = true
+		if err.retryAfter == nil {
+			delay := openAICompatTransientRateLimitRetryAfter
+			err.retryAfter = &delay
+		}
+	}
+	return err
+}
+
+const openAICompatTransientRateLimitRetryAfter = 5 * time.Second
+
+// openAICompatUsageLimitBody reports whether a 429 body describes a spent
+// allowance rather than a momentary admission limit. The markers are the ones
+// the upstreams actually send: Codex's usage_limit_reached, OpenCode Zen's
+// FreeUsageLimitError, and the quota/usage-limit phrases the conductor treats
+// as quota. A rate_limit_error whose message names none of them is not one.
+func openAICompatUsageLimitBody(body []byte) bool {
+	if len(body) == 0 {
+		return false
+	}
+	for _, path := range []string{"error.type", "error.code", "type", "code"} {
+		switch strings.ToLower(strings.TrimSpace(ojson.GetBytesNoCopy(body, path).String())) {
+		case "usage_limit_reached", "freeusagelimiterror":
+			return true
+		}
+	}
+	for _, path := range []string{"error.message", "message"} {
+		if openAICompatUsageLimitText(ojson.GetBytesNoCopy(body, path).String()) {
+			return true
+		}
+	}
+	return false
+}
+
+func openAICompatUsageLimitText(message string) bool {
+	lower := strings.ToLower(message)
+	if lower == "" {
+		return false
+	}
+	for _, marker := range []string{
+		"usage limit",
+		"usage_limit",
+		"quota exhausted",
+		"quota_exhausted",
+		"quota exceeded",
+		"quota_exceeded",
+		"exceeded your current quota",
+		"insufficient quota",
+		"insufficient_quota",
+		"out of quota",
+		"out of credits",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 // openAICompatRetryAfter preserves the provider's standard Retry-After signal.
