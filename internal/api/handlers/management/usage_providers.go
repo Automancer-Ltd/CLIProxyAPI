@@ -57,7 +57,24 @@ type usageBalance struct {
 // usageCredit is one banked Codex rate-limit reset. Each clears a spent
 // window once and lapses at ExpiresAt; it is redeemed in Codex itself.
 type usageCredit struct {
+	// Label names a Claude grant; Codex credits carry none.
+	Label     string    `json:"label,omitempty"`
 	ExpiresAt time.Time `json:"expires_at,omitzero"`
+}
+
+// usageClaudeFallbackUserAgent is the Claude Code version the usage endpoint
+// is asked with when the hub has no measured baseline. An old version answers
+// ineligible_reason cli_version, so raise it with the baseline.
+const usageClaudeFallbackUserAgent = "claude-cli/2.1.321 (external, cli)"
+
+type usageUserAgentKey struct{}
+
+// usageClaudeUserAgent reads the Claude Code user agent pollUsage put on ctx.
+func usageClaudeUserAgent(ctx context.Context) string {
+	if ua, _ := ctx.Value(usageUserAgentKey{}).(string); strings.TrimSpace(ua) != "" {
+		return strings.TrimSpace(ua)
+	}
+	return usageClaudeFallbackUserAgent
 }
 
 type usageFetcher func(ctx context.Context, client *http.Client, auth *coreauth.Auth, token string) (usageResult, error)
@@ -89,11 +106,16 @@ func usageKind(auth *coreauth.Auth) string {
 // usageFetchers maps a usage kind to the endpoint CodexBar reads for it.
 var usageFetchers = map[string]usageFetcher{
 	"claude": func(ctx context.Context, client *http.Client, _ *coreauth.Auth, token string) (usageResult, error) {
-		body, err := usageRequest(ctx, client, http.MethodGet, "https://api.anthropic.com/api/oauth/usage", nil, map[string]string{
+		body, err := usageRequest(ctx, client, http.MethodGet, "https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1", nil, map[string]string{
 			"Authorization":  "Bearer " + token,
 			"anthropic-beta": "oauth-2025-04-20",
+			"User-Agent":     usageClaudeUserAgent(ctx),
 		})
-		return parseClaudeUsage(body), err
+		result := parseClaudeUsage(body)
+		if err == nil && body.Get("cedar_ember").IsObject() {
+			result.banked, result.bankedRead = parseClaudeGrants(body, time.Now()), true
+		}
+		return result, err
 	},
 	"codex": func(ctx context.Context, client *http.Client, auth *coreauth.Auth, token string) (usageResult, error) {
 		headers := map[string]string{"Authorization": "Bearer " + token}
@@ -493,6 +515,27 @@ func parseCodexResetCredits(body gjson.Result, now time.Time) []usageCredit {
 		expires := usageTime(credit.Get("expires_at"))
 		if credit.Get("status").String() == "available" && (expires.IsZero() || expires.After(now)) {
 			credits = append(credits, usageCredit{ExpiresAt: expires})
+		}
+	}
+	sort.SliceStable(credits, func(i, j int) bool {
+		a, b := credits[i].ExpiresAt, credits[j].ExpiresAt
+		return !a.IsZero() && (b.IsZero() || a.Before(b))
+	})
+	return credits
+}
+
+// parseClaudeGrants lists one banked reset per remaining reset of each
+// cedar_ember grant, soonest expiry first and those without an expiry last.
+func parseClaudeGrants(body gjson.Result, now time.Time) []usageCredit {
+	credits := make([]usageCredit, 0)
+	for _, grant := range body.Get("cedar_ember.grants").Array() {
+		expires := usageTime(grant.Get("ends_at"))
+		if !expires.IsZero() && !expires.After(now) {
+			continue
+		}
+		label := strings.TrimSpace(grant.Get("label").String())
+		for range min(grant.Get("resets_left").Int(), 100) {
+			credits = append(credits, usageCredit{Label: label, ExpiresAt: expires})
 		}
 	}
 	sort.SliceStable(credits, func(i, j int) bool {

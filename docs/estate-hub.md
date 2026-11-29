@@ -403,7 +403,7 @@ routing:
 ```
 
 - An account is polled when its last poll is older than `interval` and, for Claude and Codex, it has
-  not returned quota headers within `interval` either. A Codex account that keeps serving traffic is
+  not returned quota headers within `interval` either. A Codex or Claude account that keeps serving traffic is
   still polled once an hour, because its banked resets only come from the poll. Disabled accounts are
   also polled for visibility; polling never enables them for requests. Muse is polled at most every
   three hours whatever the interval: Meta locks out a login that is polled often.
@@ -438,6 +438,7 @@ routing:
 |---|---|---|
 | Claude | `GET api.anthropic.com/api/oauth/usage`, `anthropic-beta: oauth-2025-04-20` | 5-hour and weekly utilization (percent) and resets; Opus, Sonnet and model-scoped weekly limits (for example "Fable only") |
 | Codex | `GET chatgpt.com/backend-api/wham/usage`, `ChatGPT-Account-Id` | plan, 5-hour and weekly used percent, window length, reset; per-model additional limits; the credit balance (`credits`) as `usage.balance` |
+| Claude banked resets | the Claude usage read itself, `GET api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1`, with the Claude Code user agent from `upstream.claude.header-defaults` (a built-in version when empty; an old one answers `ineligible_reason: cli_version`) | one banked reset per remaining reset (`resets_left`) of each `cedar_ember.grants[]` entry, with its `label` and `ends_at`. A failed read keeps the last list |
 | Codex banked resets | `GET chatgpt.com/backend-api/wham/rate-limit-reset-credits`, same headers plus `OpenAI-Beta: codex-1` | each available banked reset and its expiry. A failed read keeps the last list |
 | Kimi | `GET api.kimi.com/coding/v1/usages` | membership level (plan); 5-hour, weekly and monthly pools as used ratios, or the older used/limit counts |
 | Grok (`xai`) | `GET cli-chat-proxy.grok.com/v1/billing?format=credits`, `x-xai-token-auth: xai-grok-cli` | subscription tier; credit used percent for the billing period and its end |
@@ -656,7 +657,7 @@ config-file API keys (`source: "config"`), each with `cooldowns` and `usage`.
   extra windows), `plan`, `fetched_at` and the last poll `error`. Claude and Codex main windows
   come from the live quota headers; the rest from the last refresher poll. `balance` (`left`,
   `total` when known, `currency`) for DeepSeek and CommandCode, and for a Codex account that
-  holds credits (`currency: "credits"`); `banked_resets` (each `expires_at`) for Codex
+  holds credits (`currency: "credits"`); `banked_resets` (each `expires_at`, and a `label` for Claude) for Codex and Claude
 
 Sort by `spent`, then entries with `reset_at` before those without, then `reset_at`, then
 `used_percent`, then `id` to reproduce the router's order within a priority tier.
