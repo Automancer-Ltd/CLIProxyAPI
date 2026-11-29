@@ -30,6 +30,10 @@ const (
 	usageMonthMinutes = 30 * 24 * 60
 )
 
+// metaUsageURL is Muse's key-mint call, which also reports the subscription windows.
+// A test points it at a local server.
+var metaUsageURL = "https://api.meta.ai/muse-code/key"
+
 // usageResult is one provider usage reading. Claude and Codex return their main
 // windows as the quota headers their responses carry, so consume-first ranks on
 // them; windows holds everything else.
@@ -167,13 +171,16 @@ var usageFetchers = map[string]usageFetcher{
 		return parseAntigravityUsage(body), err
 	},
 	// Muse reports usage on the call that mints its API key. The minted key is
-	// discarded; the executor keeps the one it already holds.
+	// discarded; the executor keeps the one it already holds. Current clients
+	// (Muse CLI, CodexBar, goose, 29 Nov 2026) send an empty body and name the
+	// API version: repeating the token in the body, or the old 1.0.2 user agent,
+	// comes back with the plan and no subs_usage.
 	"meta": func(ctx context.Context, client *http.Client, _ *coreauth.Auth, token string) (usageResult, error) {
-		payload, _ := json.Marshal(map[string]string{"dca_token": token})
-		body, err := usageRequest(ctx, client, http.MethodPost, "https://api.meta.ai/muse-code/key", payload, map[string]string{
+		body, err := usageRequest(ctx, client, http.MethodPost, metaUsageURL, []byte("{}"), map[string]string{
 			"Authorization": "Bearer " + token,
 			"Content-Type":  "application/json",
-			"User-Agent":    "muse-code/1.0.2",
+			"User-Agent":    "muse-code/1.4.14",
+			"x-api-version": "1.0.0",
 		})
 		return parseMetaUsage(body), err
 	},

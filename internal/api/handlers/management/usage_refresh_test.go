@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -126,6 +127,10 @@ func TestUsageParsersReadProviderShapes(t *testing.T) {
 		{"muse", parseMetaUsage(gjson.Parse(`{"subs_tier_name":"Muse Max","subs_usage":{
 			"window":{"used_percent":96,"window_duration_mins":300,"resets_at":4102444800},"weekly":{"used_percent":40}}}`)),
 			"Muse Max", []coreauth.UsageWindow{{UsedPercent: 96, WindowMinutes: 300, ResetAt: time.Unix(4102444800, 0).UTC()}, {UsedPercent: 40, WindowMinutes: 10080}}},
+		// A plan name with no subs_usage is a current reply, not an empty reading: the
+		// poll keeps the plan and reports no windows rather than inventing one (t29199).
+		{"muse plan only", parseMetaUsage(gjson.Parse(`{"subs_tier_name":"Muse Code Max Usage"}`)),
+			"Muse Code Max Usage", nil},
 	} {
 		if tc.result.plan != tc.plan || fmt.Sprint(tc.result.windows) != fmt.Sprint(tc.want) {
 			t.Errorf("%s = %q %+v, want %q %+v", tc.name, tc.result.plan, tc.result.windows, tc.plan, tc.want)
@@ -163,6 +168,33 @@ func TestUsageRefreshDevinExhaustedWindowIsSpent(t *testing.T) {
 		if plan := h.usageEntry(auth)["plan"]; plan != "Pro" {
 			t.Fatalf("plan = %v, want the polled Pro", plan)
 		}
+	}
+}
+
+// The Muse poll asks the way the current client does: an empty body and the API
+// version. The token stays in the Authorization header only (t29199).
+func TestMetaUsagePollUsesCurrentClientRequest(t *testing.T) {
+	var gotBody, gotVersion, gotAgent, gotAuth string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		gotBody, gotVersion, gotAgent, gotAuth = string(data), r.Header.Get("x-api-version"), r.Header.Get("User-Agent"), r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"subs_tier_name":"Muse Code Max Usage","subs_usage":{"window":{"used_percent":4,"window_duration_mins":300,"resets_at":4102444800},"weekly":{"used_percent":99,"resets_at":4103049600}}}`))
+	}))
+	defer server.Close()
+
+	original := metaUsageURL
+	metaUsageURL = server.URL
+	t.Cleanup(func() { metaUsageURL = original })
+	result, err := usageFetchers["meta"](context.Background(), server.Client(), nil, "dca:test")
+	if err != nil {
+		t.Fatalf("poll: %v", err)
+	}
+	if gotBody != "{}" || gotVersion != "1.0.0" || strings.Contains(gotAgent, "1.0.2") || gotAuth != "Bearer dca:test" {
+		t.Fatalf("request body %q version %q agent %q auth %q", gotBody, gotVersion, gotAgent, gotAuth)
+	}
+	if result.plan != "Muse Code Max Usage" || len(result.windows) != 2 || result.windows[0].UsedPercent != 4 || result.windows[1].UsedPercent != 99 {
+		t.Fatalf("result = %q %+v", result.plan, result.windows)
 	}
 }
 

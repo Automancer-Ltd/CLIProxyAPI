@@ -1,7 +1,9 @@
 package meta
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -280,6 +282,40 @@ func TestSaveTokenToFile_DoesNotRestoreClearedCredentialFields(t *testing.T) {
 	}
 	if models, ok := saved["models"].([]any); !ok || len(models) != 1 || models[0] != "muse-latest" {
 		t.Errorf("models = %v, want [muse-latest]", saved["models"])
+	}
+}
+
+// Current Muse clients mint with an empty body and name the API version. A body
+// that repeats the token, or the old 1.0.2 user agent, comes back with the plan and
+// no usage windows (t29199, 29 Nov 2026).
+func TestMintAPIKeyUsesCurrentClientRequest(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, errRead := io.ReadAll(r.Body)
+		if errRead != nil {
+			t.Errorf("read body: %v", errRead)
+		}
+		if got := strings.TrimSpace(string(body)); got != "{}" {
+			t.Errorf("body = %s, want {}", got)
+		}
+		if got := r.Header.Get("x-api-version"); got != "1.0.0" {
+			t.Errorf("x-api-version = %q, want 1.0.0", got)
+		}
+		if got := r.Header.Get("User-Agent"); got == "" || strings.Contains(got, "1.0.2") {
+			t.Errorf("user agent = %q, want a current Muse client", got)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"api_key":"LLM|minted","subs_tier_name":"Muse Code Max Usage","subs_usage":{"window":{"used_percent":4,"window_duration_mins":300,"resets_at":4102444800},"weekly":{"used_percent":99,"resets_at":4103049600}}}`))
+	}))
+	defer server.Close()
+
+	auth := NewMetaAuth(nil)
+	auth.mintURL = server.URL
+	minted, err := auth.MintAPIKey(context.Background(), "dca:test")
+	if err != nil {
+		t.Fatalf("mint: %v", err)
+	}
+	if minted.APIKey != "LLM|minted" || minted.SubsTierName != "Muse Code Max Usage" || !bytes.Contains(minted.SubsUsage, []byte(`"used_percent":4`)) {
+		t.Fatalf("minted = %+v, usage %s", minted, minted.SubsUsage)
 	}
 }
 

@@ -434,9 +434,10 @@ func (a *MetaAuth) MintAPIKey(ctx context.Context, dcaToken string) (*MintedKeyR
 		return nil, fmt.Errorf("meta auth: missing dca token")
 	}
 
-	reqBody, _ := json.Marshal(map[string]string{
-		"dca_token": dcaToken,
-	})
+	// Current Muse clients mint with an empty body (Muse CLI, CodexBar, goose,
+	// 29 Nov 2026). Sending the token again, or the old 1.0.2 user agent, returns
+	// the plan name with subs_usage left out.
+	reqBody := []byte("{}")
 
 	mintURL := a.mintURL
 	if mintURL == "" {
@@ -451,9 +452,10 @@ func (a *MetaAuth) MintAPIKey(ctx context.Context, dcaToken string) (*MintedKeyR
 		return nil, fmt.Errorf("meta auth: create mint request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+dcaToken)
-	req.Header.Set("User-Agent", "muse-code/1.0.2")
+	req.Header.Set("User-Agent", "muse-code/1.4.14")
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("x-api-version", "1.0.0")
 
 	resp, err := baseauth.RefreshClient(ctx, a.httpClient).Do(req)
 	if err != nil {
