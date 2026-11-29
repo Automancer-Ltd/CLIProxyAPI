@@ -489,3 +489,26 @@ func TestDisabledUsageNotPolled(t *testing.T) {
 		t.Fatal("explicit re-enable did not recover polling")
 	}
 }
+
+func TestParseClaudeGrantsBanksOneResetPerRemainingReset(t *testing.T) {
+	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	body := gjson.Parse(`{"cedar_ember":{"grants":[
+		{"label":"Weekly","resets_left":2,"ends_at":"2026-12-05T00:00:00Z","type":"weekly"},
+		{"label":"Full","resets_left":1,"ends_at":"2026-12-01T00:00:00Z","type":"full"},
+		{"label":"Spent","resets_left":0,"ends_at":"2026-12-09T00:00:00Z"},
+		{"label":"Lapsed","resets_left":1,"ends_at":"2026-11-01T00:00:00Z"}]}}`)
+	got := parseClaudeGrants(body, now)
+	if len(got) != 3 || got[0].Label != "Full" || got[1].Label != "Weekly" || got[2].Label != "Weekly" {
+		t.Fatalf("grants = %+v, want Full then Weekly twice", got)
+	}
+}
+
+func TestUsageClaudeUserAgentFallsBack(t *testing.T) {
+	if got := usageClaudeUserAgent(context.Background()); got != usageClaudeFallbackUserAgent {
+		t.Fatalf("empty baseline = %q", got)
+	}
+	ctx := context.WithValue(context.Background(), usageUserAgentKey{}, "claude-cli/9.9.9 (external, cli)")
+	if got := usageClaudeUserAgent(ctx); got != "claude-cli/9.9.9 (external, cli)" {
+		t.Fatalf("baseline = %q", got)
+	}
+}

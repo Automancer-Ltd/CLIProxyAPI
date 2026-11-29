@@ -31,7 +31,7 @@ const (
 	// Meta locks out a login that is polled often (a day-long lockout on
 	// 2026-09-02 at shorter intervals), so Muse is asked at most this often.
 	usageMetaFloor = 3 * time.Hour
-	// Banked resets only come from the poll, so a Codex account that is always
+	// Banked resets only come from the poll, so a Codex or Claude account that is always
 	// serving traffic is still polled this often.
 	usageBankedFloor = time.Hour
 )
@@ -98,6 +98,10 @@ func (h *Handler) StartUsageRefresher(ctx context.Context) {
 		}
 	}()
 }
+
+// usageBanksResets reports whether the kind's poll is the only source of banked
+// resets, so it runs even while the account serves traffic.
+func usageBanksResets(kind string) bool { return kind == "codex" || kind == "claude" }
 
 func usageRefreshInterval(cfg *config.Config) time.Duration {
 	if cfg == nil || cfg.Home.Enabled {
@@ -190,7 +194,7 @@ func (h *Handler) refreshUsage(ctx context.Context, now time.Time) {
 		}
 		// An account serving traffic already reports its own headers.
 		busy := observes && now.Sub(observed) < every &&
-			!(kind == "codex" && now.Sub(record.AttemptedAt) >= usageBankedFloor)
+			!(usageBanksResets(kind) && now.Sub(record.AttemptedAt) >= usageBankedFloor)
 		due := !record.PollStopped && !disabled && !now.Before(record.NextPollAt) && fetch != nil && usageProviderEnabled(cfg, kind) && now.Sub(record.AttemptedAt) >= every && !busy
 		if due {
 			record = h.pollUsage(ctx, auth, fetch, record, now)
@@ -235,6 +239,9 @@ func (h *Handler) pollUsage(ctx context.Context, auth *coreauth.Auth, fetch usag
 		return record
 	}
 	client := &http.Client{Transport: h.apiCallTransport(auth, "")}
+	if cfg := h.configSnapshot(); cfg != nil {
+		ctx = context.WithValue(ctx, usageUserAgentKey{}, cfg.ClaudeHeaderDefaults.UserAgent)
+	}
 	result, errFetch := fetch(ctx, client, auth, token)
 	if kind := usageKind(auth); usageUnauthorized(errFetch) && (kind == "claude" || kind == "codex") {
 		// The stored access token can be refused before it expires, and nothing
