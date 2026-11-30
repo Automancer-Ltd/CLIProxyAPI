@@ -104,6 +104,11 @@ func usageKind(auth *coreauth.Auth) string {
 	case host == "opencode.ai" && strings.Contains(base.Path, "/go"):
 		return "opencode-go"
 	case host == "api.mistral.ai":
+		// The mistral-vibe entry is the vibe lane harness's account: it reads the
+		// Vibe allowance, which only Mistral's own vibe CLI spends (t30289).
+		if strings.EqualFold(strings.TrimSpace(auth.Label), "mistral-vibe") {
+			return "mistral-vibe"
+		}
 		return "mistral"
 	}
 	return ""
@@ -232,6 +237,11 @@ var usageFetchers = map[string]usageFetcher{
 	"mistral": func(ctx context.Context, client *http.Client, _ *coreauth.Auth, token string) (usageResult, error) {
 		body, err := usageRequest(ctx, client, http.MethodGet, "https://api.mistral.ai/v1/billing/budget", nil, map[string]string{"Authorization": "Bearer " + token})
 		return parseMistralUsage(body), err
+	},
+	// The vibe CLI spends the Vibe allowance (vibe_budget), not the API credit (t30289).
+	"mistral-vibe": func(ctx context.Context, client *http.Client, _ *coreauth.Auth, token string) (usageResult, error) {
+		body, err := usageRequest(ctx, client, http.MethodGet, "https://api.mistral.ai/v1/billing/budget", nil, map[string]string{"Authorization": "Bearer " + token})
+		return parseMistralBudget(body.Get("vibe_budget")), err
 	},
 }
 
@@ -676,6 +686,11 @@ func parseMistralUsage(body gjson.Result) usageResult {
 	if !budget.Exists() {
 		budget = body
 	}
+	return parseMistralBudget(budget)
+}
+
+// parseMistralBudget reads one /v1/billing/budget allowance as a monthly window.
+func parseMistralBudget(budget gjson.Result) usageResult {
 	used := budget.Get("usage_percentage")
 	if !used.Exists() {
 		return usageResult{}

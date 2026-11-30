@@ -216,6 +216,10 @@ func TestUsageKindMatchesAPIKeysByBaseURL(t *testing.T) {
 			t.Errorf("usageKind(%q) = %q, want %q", base, got, want)
 		}
 	}
+	vibe := &coreauth.Auth{Provider: "mistral-vibe", Label: "mistral-vibe", Attributes: map[string]string{"source": "config:mistral-vibe[1]", "base_url": "https://api.mistral.ai/v1"}}
+	if got := usageKind(vibe); got != "mistral-vibe" {
+		t.Errorf("mistral-vibe entry kind = %q, want mistral-vibe", got)
+	}
 	claudeKey := &coreauth.Auth{Provider: "claude", Attributes: map[string]string{"source": "config:claude[1]"}}
 	if got := usageKind(claudeKey); got != "" {
 		t.Errorf("claude API key kind = %q, want none", got)
@@ -303,6 +307,9 @@ func TestUsageParsersReadAPIKeyProviders(t *testing.T) {
 			"api_budget":{"usage_percentage":12.5,"initial_budget":25.5,"currency":"EUR","reset_at":"2100-01-01T00:00:00Z"},
 			"usage_percentage":12.5,"initial_budget":25.5,"currency":"EUR","reset_at":"2100-01-01T00:00:00Z"}`)),
 			"", []coreauth.UsageWindow{{UsedPercent: 12.5, WindowMinutes: usageMonthMinutes, ResetAt: time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)}}},
+		{"mistral vibe", parseMistralBudget(gjson.Parse(`{"vibe_budget":{"usage_percentage":3.25,"initial_budget":255,"currency":"EUR","reset_at":"2100-01-01T00:00:00Z"},
+			"api_budget":{"usage_percentage":12.5,"initial_budget":25.5,"currency":"EUR","reset_at":"2100-01-01T00:00:00Z"}}`).Get("vibe_budget")),
+			"", []coreauth.UsageWindow{{UsedPercent: 3.25, WindowMinutes: usageMonthMinutes, ResetAt: time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)}}},
 	} {
 		if tc.result.plan != tc.plan || fmt.Sprint(tc.result.windows) != fmt.Sprint(tc.want) {
 			t.Errorf("%s = %q %+v, want %q %+v", tc.name, tc.result.plan, tc.result.windows, tc.plan, tc.want)
