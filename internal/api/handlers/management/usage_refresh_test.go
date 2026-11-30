@@ -206,6 +206,7 @@ func TestUsageKindMatchesAPIKeysByBaseURL(t *testing.T) {
 		"https://api.commandcode.ai/provider/v1": "commandcode",
 		"https://api.z.ai/api/coding/paas/v4":    "zai",
 		"https://opencode.ai/zen/go/v1":          "opencode-go",
+		"https://api.mistral.ai/v1":              "mistral",
 		"https://opencode.ai/zen/v1":             "",
 		"http://automancer-vps:8100/v1":          "",
 		"":                                       "",
@@ -298,6 +299,10 @@ func TestUsageParsersReadAPIKeyProviders(t *testing.T) {
 			"weekly":{"percent":1,"resetInSec":266500},"monthly":{"percent":0}}}`), now),
 			"", []coreauth.UsageWindow{{UsedPercent: 3, WindowMinutes: 300, ResetAt: now.Add(5 * time.Hour)},
 				{UsedPercent: 1, WindowMinutes: 10080, ResetAt: now.Add(266500 * time.Second)}, {WindowMinutes: usageMonthMinutes}}},
+		{"mistral", parseMistralUsage(gjson.Parse(`{"vibe_budget":{"usage_percentage":0,"initial_budget":255,"currency":"EUR","reset_at":"2100-01-01T00:00:00Z"},
+			"api_budget":{"usage_percentage":12.5,"initial_budget":25.5,"currency":"EUR","reset_at":"2100-01-01T00:00:00Z"},
+			"usage_percentage":12.5,"initial_budget":25.5,"currency":"EUR","reset_at":"2100-01-01T00:00:00Z"}`)),
+			"", []coreauth.UsageWindow{{UsedPercent: 12.5, WindowMinutes: usageMonthMinutes, ResetAt: time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)}}},
 	} {
 		if tc.result.plan != tc.plan || fmt.Sprint(tc.result.windows) != fmt.Sprint(tc.want) {
 			t.Errorf("%s = %q %+v, want %q %+v", tc.name, tc.result.plan, tc.result.windows, tc.plan, tc.want)

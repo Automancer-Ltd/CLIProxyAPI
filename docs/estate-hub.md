@@ -449,6 +449,7 @@ routing:
 | CommandCode (API key) | `GET api.commandcode.ai/alpha/billing/credits` and `/alpha/billing/subscriptions` | 5-hour and weekly caps; USD left in the monthly grant, the grant's size (from the plan when the reply omits it) and the period end |
 | GLM coding plan (`zai`, API key) | `GET <api.z.ai or open.bigmodel.cn>/api/monitor/usage/quota/limit` | plan; 5-hour and weekly token windows; the monthly count of web search and reader calls ("MCP") |
 | OpenCode Go (API key) | `GET opencode.ai/zen/go/v1/usage` | rolling 5-hour, weekly and monthly used percent and resets |
+| Mistral (API key) | `GET api.mistral.ai/v1/billing/budget` | the monthly API credit's used percent and reset, from `api_budget` (or the top-level figures when it is absent). `vibe_budget` beside it is the separate Vibe Code allowance the hub's API calls do not spend, so it is not the reading |
 
 ## Dashboard
 

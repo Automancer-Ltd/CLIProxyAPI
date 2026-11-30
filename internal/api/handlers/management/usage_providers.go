@@ -103,6 +103,8 @@ func usageKind(auth *coreauth.Auth) string {
 		return "zai"
 	case host == "opencode.ai" && strings.Contains(base.Path, "/go"):
 		return "opencode-go"
+	case host == "api.mistral.ai":
+		return "mistral"
 	}
 	return ""
 }
@@ -223,6 +225,13 @@ var usageFetchers = map[string]usageFetcher{
 	"opencode-go": func(ctx context.Context, client *http.Client, _ *coreauth.Auth, token string) (usageResult, error) {
 		body, err := usageRequest(ctx, client, http.MethodGet, "https://opencode.ai/zen/go/v1/usage", nil, map[string]string{"Authorization": "Bearer " + token})
 		return parseOpenCodeGoUsage(body, time.Now()), err
+	},
+	// Mistral's API key draws on the monthly API credit, which /v1/billing/budget
+	// reports as a used share with the date it resets. vibe_budget beside it is
+	// the separate Vibe Code allowance those calls do not touch (t29961).
+	"mistral": func(ctx context.Context, client *http.Client, _ *coreauth.Auth, token string) (usageResult, error) {
+		body, err := usageRequest(ctx, client, http.MethodGet, "https://api.mistral.ai/v1/billing/budget", nil, map[string]string{"Authorization": "Bearer " + token})
+		return parseMistralUsage(body), err
 	},
 }
 
@@ -656,6 +665,23 @@ func parseZaiUsage(body gjson.Result) usageResult {
 		result.windows = append(result.windows, window)
 	}
 	return result
+}
+
+// parseMistralUsage reads /v1/billing/budget. The top-level fields are the API
+// credit; api_budget carries the same figures. vibe_budget is the separate Vibe
+// Code allowance, so reading it would rank the account on a budget the hub's
+// calls never spend.
+func parseMistralUsage(body gjson.Result) usageResult {
+	budget := body.Get("api_budget")
+	if !budget.Exists() {
+		budget = body
+	}
+	used := budget.Get("usage_percentage")
+	if !used.Exists() {
+		return usageResult{}
+	}
+	return usageResult{windows: []coreauth.UsageWindow{{UsedPercent: used.Float(),
+		WindowMinutes: usageMonthMinutes, ResetAt: usageTime(budget.Get("reset_at"))}}}
 }
 
 // parseOpenCodeGoUsage reads /zen/go/v1/usage: rolling 5-hour, weekly and
