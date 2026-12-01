@@ -227,6 +227,9 @@ func (h *Handler) pollUsage(ctx context.Context, auth *coreauth.Auth, fetch usag
 		}
 		raw, _ := json.Marshal(map[string]any{"subs_tier_name": updated.Metadata["subs_tier_name"], "subs_usage": updated.Metadata["subs_usage"]})
 		result := parseMetaUsage(gjson.ParseBytes(raw))
+		if len(result.windows) == 0 {
+			result.windows = usageLiveWindows(record.Windows, now)
+		}
 		record.Plan, record.Windows, record.FetchedAt, record.Error = result.plan, result.windows, now, ""
 		return record
 	}
@@ -276,11 +279,28 @@ func (h *Handler) pollUsage(ctx context.Context, auth *coreauth.Auth, fetch usag
 	}
 	record.PollFailures, record.PollStopped = 0, false
 	record.CredentialStamp = usageCredentialStamp(auth)
+	if len(result.windows) == 0 && usageKind(auth) == "meta" {
+		// Muse leaves subs_usage out while the 5-hour window is idle, even when the
+		// weekly pool has usage (CodexBar issue 4002). Keep the last windows that have
+		// not reset, so the reading does not drop to nothing between uses (t30857).
+		result.windows = usageLiveWindows(record.Windows, now)
+	}
 	record.Plan, record.Windows, record.Balance, record.FetchedAt, record.Error = result.plan, result.windows, result.balance, now, ""
 	if result.bankedRead {
 		record.BankedResets = result.banked
 	}
 	return record
+}
+
+// usageLiveWindows returns the windows whose reset is still ahead.
+func usageLiveWindows(windows []coreauth.UsageWindow, now time.Time) []coreauth.UsageWindow {
+	var live []coreauth.UsageWindow
+	for _, window := range windows {
+		if window.ResetAt.After(now) {
+			live = append(live, window)
+		}
+	}
+	return live
 }
 
 // usageToken returns the bearer token a provider's usage endpoint accepts.
