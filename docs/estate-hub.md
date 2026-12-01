@@ -660,5 +660,9 @@ config-file API keys (`source: "config"`), each with `cooldowns` and `usage`.
   `total` when known, `currency`) for DeepSeek and CommandCode, and for a Codex account that
   holds credits (`currency: "credits"`); `banked_resets` (each `expires_at`, and a `label` for Claude) for Codex and Claude
 
-Sort by `spent`, then entries with `reset_at` before those without, then `reset_at`, then
-`used_percent`, then `id` to reproduce the router's order within a priority tier.
+`consume_first.reset_at` is the account's main-window reset (a window with no future reset counts as
+unused, reset one window length away); `used_percent` stays the highest live window, and `spent`
+means a window at or above 98% with a future reset. The router's own order within a priority tier
+is the shared pace law (Waseem, 1 Dec 2026, t30845; the Tracker's `mainWindow` and `betterReading`):
+not `spent`, then a known main window, then under pace (used is 0, or below the share of the window
+already gone) before on or over pace, then soonest main reset, then least used, then `id`.

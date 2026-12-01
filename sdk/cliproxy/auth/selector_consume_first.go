@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -11,34 +12,38 @@ import (
 )
 
 const (
-	// consumeFirstSpentPercent marks a credential as spent once any observed window
-	// is this full. Spent credentials sort after every other one but stay usable.
-	consumeFirstSpentPercent = 95.0
-	// consumeFirstUnstartedSlack treats an untouched window whose reset is still about
-	// one whole window away as "not started": providers report that placeholder reset
-	// and move it forward on every read, so it is not a real deadline.
-	consumeFirstUnstartedSlack = 30 * time.Minute
+	// consumeFirstSpentPercent stops an account: any window this full with a future
+	// reset leaves it no headroom until that window resets (the Tracker's BLOCKED_PCT).
+	// A stopped account sorts after every other one but stays usable as a last resort.
+	consumeFirstSpentPercent = 98.0
 )
 
-// ConsumeFirstSelector spends the credential whose allowance resets soonest, so
-// quota that is about to be lost is used before quota that will last.
+// ConsumeFirstSelector chooses the credential by the estate's shared pace law
+// (Waseem, 1 Dec 2026, t30845), the same numbers as the Tracker's mainWindow and
+// betterReading in apps/tracker/src/hub.ts, so the account the Tracker ranked is the
+// one a run uses. Credentials are ranked from the passive quota headers each one last
+// returned (Claude anthropic-ratelimit-unified-*, Codex x-codex-primary/secondary-*):
+//  1. not stopped before stopped: a window at or above consumeFirstSpentPercent with a
+//     future reset stops the account until it resets;
+//  2. a known main window before an unknown one. The main window is the longest of
+//     known length (the most used among equals); shorter windows only stop;
+//  3. under pace before on or over pace. A main window with no future reset (just
+//     reset, or unstarted) counts as 0% used with its reset one window length away,
+//     so it is never ranked last. Under pace means used is 0, or used is below the
+//     share of the window already gone;
+//  4. the soonest main reset, then the least used, then credential ID (fill-first).
 //
-// Credentials are ranked from the passive quota headers each one last returned
-// (Claude anthropic-ratelimit-unified-*, Codex x-codex-primary/secondary-*):
-//  1. not spent (every observed window below consumeFirstSpentPercent) before spent;
-//  2. a known reset of the longest (weekly) window before an unknown one;
-//  3. the soonest such reset;
-//  4. the least used, then credential ID (fill-first order).
-//
-// A credential with no observation (another provider, a fresh restart, a window
-// that has not started or already reset) has an unknown reset, so it ranks after
-// every credential with a known reset and the remaining ties fall back to ID order.
+// A credential with no observation (another provider, a fresh restart) has no main
+// window, ranks after every credential with one and falls back to ID order.
 type ConsumeFirstSelector struct{}
 
 type consumeFirstRank struct {
 	spent   bool
+	known   bool
+	under   bool
 	resetAt time.Time
-	used    float64
+	used    float64 // main window used percent
+	peak    float64 // highest live used percent, for display
 }
 
 type quotaWindow struct {
@@ -74,15 +79,21 @@ func ConsumeFirstStanding(auth *Auth, now time.Time) (resetAt time.Time, usedPer
 		return time.Time{}, 0, false
 	}
 	rank := consumeFirstRankOf(auth, now)
-	return rank.resetAt, rank.used, rank.spent
+	return rank.resetAt, rank.peak, rank.spent
 }
 
 func (r consumeFirstRank) before(other consumeFirstRank) bool {
 	if r.spent != other.spent {
 		return !r.spent
 	}
-	if r.resetAt.IsZero() != other.resetAt.IsZero() {
-		return !r.resetAt.IsZero()
+	if r.known != other.known {
+		return r.known
+	}
+	if !r.known {
+		return false
+	}
+	if r.under != other.under {
+		return r.under
 	}
 	if !r.resetAt.Equal(other.resetAt) {
 		return r.resetAt.Before(other.resetAt)
@@ -92,37 +103,51 @@ func (r consumeFirstRank) before(other consumeFirstRank) bool {
 
 func consumeFirstRankOf(auth *Auth, now time.Time) consumeFirstRank {
 	var rank consumeFirstRank
-	var longest *quotaWindow
-	for _, window := range quotaWindowsFromSignals(auth.Quota.Signals, auth.Quota.ObservedAt) {
-		// Rank on the longest window even when it has expired: a short window must
-		// never stand in for the weekly one, it only decides whether we are spent.
-		if longest == nil || window.minutes > longest.minutes {
-			longest = &window
+	var mainUsed, mainLength float64
+	var mainReset time.Time
+	for _, window := range quotaWindowsFromSignalsAll(auth.Quota.Signals, auth.Quota.ObservedAt, true) {
+		used, resetAt := window.used, window.resetAt
+		live := resetAt.After(now)
+		if live {
+			if used >= consumeFirstSpentPercent {
+				rank.spent = true
+			}
+			if used > rank.peak {
+				rank.peak = used
+			}
+		} else if window.minutes > 0 {
+			// Just reset or unstarted: fully unused, its reset one window length away.
+			used = 0
+			resetAt = now.Add(time.Duration(window.minutes) * time.Minute)
 		}
-		if !window.resetAt.After(now) {
-			// The window has reset since it was observed, so its figures are void.
+		if window.minutes <= 0 {
 			continue
 		}
-		if window.used >= consumeFirstSpentPercent {
-			rank.spent = true
-		}
-		if window.used > rank.used {
-			rank.used = window.used
+		if window.minutes > mainLength || (window.minutes == mainLength && used > mainUsed) {
+			mainUsed, mainLength, mainReset = used, window.minutes, resetAt
 		}
 	}
-	if longest == nil || !longest.resetAt.After(now) {
+	if mainLength == 0 {
 		return rank
 	}
-	notStarted := longest.used == 0 && longest.resetAt.Sub(now) >= time.Duration(longest.minutes)*time.Minute-consumeFirstUnstartedSlack
-	if !notStarted {
-		rank.resetAt = longest.resetAt
-	}
+	length := time.Duration(mainLength) * time.Minute
+	gone := math.Min(1, math.Max(0, 1-float64(mainReset.Sub(now))/float64(length)))
+	rank.known = true
+	rank.resetAt = mainReset
+	rank.used = mainUsed
+	rank.under = mainUsed < 100 && (mainUsed == 0 || mainUsed < gone*100)
 	return rank
 }
 
 // quotaWindowsFromSignals reads the Claude, Codex and Devin usage windows from a quota
 // observation snapshot. Used figures are percentages (0-100).
 func quotaWindowsFromSignals(signals map[string]string, observedAt time.Time) []quotaWindow {
+	return quotaWindowsFromSignalsAll(signals, observedAt, false)
+}
+
+// quotaWindowsFromSignalsAll is quotaWindowsFromSignals; keepUnreset also returns a window
+// the provider reported with no reset time (unstarted), which the pace law counts as unused.
+func quotaWindowsFromSignalsAll(signals map[string]string, observedAt time.Time, keepUnreset bool) []quotaWindow {
 	if len(signals) == 0 {
 		return nil
 	}
@@ -132,7 +157,7 @@ func quotaWindowsFromSignals(signals map[string]string, observedAt time.Time) []
 	}
 	var windows []quotaWindow
 	add := func(window quotaWindow) {
-		if !window.resetAt.IsZero() {
+		if keepUnreset || !window.resetAt.IsZero() {
 			windows = append(windows, window)
 		}
 	}
@@ -142,8 +167,11 @@ func quotaWindowsFromSignals(signals map[string]string, observedAt time.Time) []
 		minutes float64
 	}{{"5h", 300}, {"7d", 7 * 24 * 60}} {
 		prefix := "anthropic-ratelimit-unified-" + claude.key + "-"
-		utilization, _ := get(prefix + "utilization")
-		reset, _ := get(prefix + "reset")
+		utilization, hasUtilization := get(prefix + "utilization")
+		reset, hasReset := get(prefix + "reset")
+		if !hasUtilization && !hasReset {
+			continue
+		}
 		add(quotaWindow{used: utilization * 100, minutes: claude.minutes, resetAt: unixTime(reset)})
 	}
 	// Codex reports used percent, window length, and either an absolute reset
@@ -152,8 +180,11 @@ func quotaWindowsFromSignals(signals map[string]string, observedAt time.Time) []
 		prefix  string
 		minutes float64
 	}{{"x-codex-primary-", 300}, {"x-codex-secondary-", 7 * 24 * 60}} {
-		used, _ := get(codex.prefix + "used-percent")
+		used, hasUsed := get(codex.prefix + "used-percent")
 		minutes, hasMinutes := get(codex.prefix + "window-minutes")
+		if !hasUsed && !hasMinutes {
+			continue
+		}
 		if !hasMinutes {
 			minutes = codex.minutes
 		}

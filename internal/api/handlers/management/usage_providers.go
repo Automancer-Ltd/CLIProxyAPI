@@ -459,15 +459,18 @@ func parseXAIUsage(body gjson.Result) usageResult {
 	}
 	percent := billing.Get("creditUsagePercent")
 	used := percent.Float()
-	if !percent.Exists() {
-		limit := billing.Get("onDemandCap.val").Float()
-		if limit <= 0 {
-			return result
-		}
-		used = billing.Get("onDemandUsed.val").Float() / limit * 100
-	}
 	start := usageTime(billing.Get("currentPeriod.start"), billing.Get("billingPeriodStart"))
 	end := usageTime(billing.Get("currentPeriod.end"), billing.Get("billingPeriodEnd"))
+	if !percent.Exists() {
+		if limit := billing.Get("onDemandCap.val").Float(); limit > 0 {
+			used = billing.Get("onDemandUsed.val").Float() / limit * 100
+		} else if end.IsZero() {
+			return result
+		}
+		// With a billing period but no figure, the endpoint is leaving out a zero
+		// (Grok Ultra at the start of its weekly pool, 1 Dec 2026, t30857): the
+		// window is unused, so it is reported as 0% rather than not at all.
+	}
 	window := coreauth.UsageWindow{UsedPercent: used, ResetAt: end}
 	if !start.IsZero() && end.After(start) {
 		window.WindowMinutes = end.Sub(start).Minutes()

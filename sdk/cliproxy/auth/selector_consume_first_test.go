@@ -46,9 +46,29 @@ func TestConsumeFirstSelectorRanksBySoonestWeeklyReset(t *testing.T) {
 			want:  "a-late",
 		},
 		{
-			name:  "spent five-hour window sorts last",
-			auths: []*Auth{claudeQuotaAuth("a-late", 0.2, 5*day, 0.1), claudeQuotaAuth("b-busy", 0.5, day, 0.96)},
+			name:  "five-hour window at the stop line sorts last",
+			auths: []*Auth{claudeQuotaAuth("a-late", 0.2, 5*day, 0.1), claudeQuotaAuth("b-busy", 0.5, day, 0.98)},
 			want:  "a-late",
+		},
+		{
+			name:  "five-hour window below the stop line says nothing",
+			auths: []*Auth{claudeQuotaAuth("a-late", 0.2, 5*day, 0.1), claudeQuotaAuth("b-soon", 0.5, day, 0.96)},
+			want:  "b-soon",
+		},
+		{
+			name:  "under-pace seats beat an over-pace seat with the soonest reset (Laraib)",
+			auths: []*Auth{claudeQuotaAuth("a-laraib", 0.91, day, 0.1), claudeQuotaAuth("b-gdp", 0, 3*day, 0), claudeQuotaAuth("c-wilyas", 0, 2*day, 0)},
+			want:  "c-wilyas",
+		},
+		{
+			name:  "under-pace ties on reset go to the most unused",
+			auths: []*Auth{claudeQuotaAuth("a-more", 0.3, 5*day, 0.1), claudeQuotaAuth("b-less", 0.2, 5*day, 0.1)},
+			want:  "b-less",
+		},
+		{
+			name:  "over-pace seats rank among themselves by soonest reset",
+			auths: []*Auth{claudeQuotaAuth("a-late", 0.9, 3*day, 0.1), claudeQuotaAuth("b-soon", 0.9, day, 0.1)},
+			want:  "b-soon",
 		},
 		{
 			name:  "unknown reset sorts after known reset",
@@ -56,14 +76,14 @@ func TestConsumeFirstSelectorRanksBySoonestWeeklyReset(t *testing.T) {
 			want:  "b-known",
 		},
 		{
-			name:  "window that has not started counts as unknown",
-			auths: []*Auth{claudeQuotaAuth("a-unstarted", 0, 7*day, 0), claudeQuotaAuth("b-known", 0.5, 6*day, 0.1)},
-			want:  "b-known",
+			name:  "window that has not started counts as unused, never last",
+			auths: []*Auth{claudeQuotaAuth("a-known", 0.5, 6*day, 0.1), claudeQuotaAuth("b-unstarted", 0, 7*day, 0)},
+			want:  "b-unstarted",
 		},
 		{
-			name:  "reset already passed counts as unknown",
-			auths: []*Auth{claudeQuotaAuth("a-stale", 0.5, -time.Hour, 0.1), claudeQuotaAuth("b-known", 0.5, 6*day, 0.1)},
-			want:  "b-known",
+			name:  "reset already passed counts as unused, never last",
+			auths: []*Auth{claudeQuotaAuth("a-known", 0.5, 6*day, 0.1), claudeQuotaAuth("b-stale", 0.5, -time.Hour, 0.1)},
+			want:  "b-stale",
 		},
 		{
 			name:  "no reset data anywhere falls back to ID order",
@@ -98,6 +118,19 @@ func TestConsumeFirstSelectorRanksBySoonestWeeklyReset(t *testing.T) {
 				t.Fatalf("Pick() = %q, want %q", got.ID, tt.want)
 			}
 		})
+	}
+}
+
+func TestConsumeFirstSelectorTreatsAMissingResetAsUnstarted(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	fresh := &Auth{ID: "b-fresh", Provider: "claude", Quota: QuotaState{ObservedAt: now, Signals: map[string]string{
+		"Anthropic-Ratelimit-Unified-7d-Utilization": "0",
+	}}}
+	laraib := claudeQuotaAuth("a-laraib", 0.91, 24*time.Hour, 0.1)
+	got, errPick := (&ConsumeFirstSelector{}).Pick(context.Background(), "claude", "", cliproxyexecutor.Options{}, []*Auth{laraib, fresh})
+	if errPick != nil || got.ID != "b-fresh" {
+		t.Fatalf("Pick() = %v, %v; want b-fresh", got, errPick)
 	}
 }
 
