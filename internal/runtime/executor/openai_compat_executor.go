@@ -240,7 +240,7 @@ func (e *OpenAICompatExecutor) executeWithCredentials(ctx context.Context, auth 
 			helps.RecordAPIResponseError(ctx, e.cfg, errRead)
 		}
 		helps.LogWithRequestID(ctx).Debugf("request error, error status: %d, error message: %s", httpResp.StatusCode, helps.SummarizeErrorBody(httpResp.Header.Get("Content-Type"), b))
-		err = newOpenAICompatStatusError(httpResp.StatusCode, httpResp.Header, b)
+		err = newOpenAICompatExecutorStatusError(httpResp.StatusCode, httpResp.Header, b)
 		return resp, err
 	}
 	body, err := io.ReadAll(httpResp.Body)
@@ -348,7 +348,7 @@ func (e *OpenAICompatExecutor) executeImages(ctx context.Context, auth *cliproxy
 
 	if httpResp.StatusCode < 200 || httpResp.StatusCode >= 300 {
 		helps.LogWithRequestID(ctx).Debugf("request error, error status: %d, error message: %s", httpResp.StatusCode, helps.SummarizeErrorBody(httpResp.Header.Get("Content-Type"), body))
-		err = newOpenAICompatStatusError(httpResp.StatusCode, httpResp.Header, body)
+		err = newOpenAICompatExecutorStatusError(httpResp.StatusCode, httpResp.Header, body)
 		return resp, err
 	}
 
@@ -489,7 +489,7 @@ func (e *OpenAICompatExecutor) executeStreamWithCredentials(ctx context.Context,
 		if errClose := httpResp.Body.Close(); errClose != nil {
 			log.Errorf("openai compat executor: close response body error: %v", errClose)
 		}
-		err = newOpenAICompatStatusError(httpResp.StatusCode, httpResp.Header, b)
+		err = newOpenAICompatExecutorStatusError(httpResp.StatusCode, httpResp.Header, b)
 		return nil, err
 	}
 	out := make(chan cliproxyexecutor.StreamChunk)
@@ -1543,7 +1543,19 @@ func newGeminiTranslatedClaudeErrorStatusErr(msg string) statusErr {
 
 const openAICompatTPMFallbackRetryAfter = time.Minute
 
+// newOpenAICompatStatusError is upstream's plain classification, kept for the
+// other executors that share it (Copilot expects a 429 to cool as quota).
 func newOpenAICompatStatusError(status int, headers http.Header, body []byte) statusErr {
+	return statusErr{
+		code:       status,
+		msg:        string(body),
+		retryAfter: openAICompatRetryAfter(status, headers, body, time.Now()),
+	}
+}
+
+// newOpenAICompatExecutorStatusError classifies a failure from an
+// OpenAI-compatible upstream (OpenCode Go and the other API-key providers).
+func newOpenAICompatExecutorStatusError(status int, headers http.Header, body []byte) statusErr {
 	return openAICompatStatusErrorAt(status, headers, body, time.Now())
 }
 

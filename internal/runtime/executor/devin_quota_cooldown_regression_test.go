@@ -440,6 +440,10 @@ func TestDevinInFlightStreamStartedBeforeHotReloadDoesNotRelockFreeModels(t *tes
 	auth := devinTestAuthWithQuotaResets(dailyReset, weeklyReset)
 	auth.ID = "devin-inflight-stream-8682"
 	auth.Status = cliproxyauth.StatusActive
+	// The estate's paid-credits guard keeps a spent account out of selection
+	// unless it allows credits; this test is about the executor's in-flight
+	// cooling, so let the spent fixture through the guard.
+	auth.Metadata = map[string]any{cliproxyauth.MetadataAllowCredits: true}
 	auth.Attributes = map[string]string{"api_key": "test-session-token", "base_url": srv.URL}
 	registry.GetGlobalRegistry().RegisterClient(auth.ID, "devin", []*registry.ModelInfo{
 		{ID: "devin/swe-2"},
