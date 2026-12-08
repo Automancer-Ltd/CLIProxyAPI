@@ -11,6 +11,9 @@ not listed yet. When upstream lists them, set `models.catalog` back to `""` so t
 - 8 Dec 2026 (t33722): refreshed to upstream's live catalog and added `muse-ember-1.1` (Meta released it 8 Dec
   16:05 UTC; Waseem: move the factory from 1.0 to 1.1). Copied from `muse-ember-1.0`, not confirmed. Hubs
   pointed at this file now serve it until upstream lists it; then set `models.catalog` back to `""`.
+- 8 Dec 2026 (t33727): upstream sync to v8.1.18. Upstream's live catalog still lacks `muse-ember-1.1`, so
+  `models.catalog` stays on this file. The fork's embedded catalog (`internal/registry/models/models.json`) now
+  carries it too, so a hub that cannot reach GitHub at start still serves it.
 
 `devin_models.json` is the Devin catalog the estate hubs load (`models.devin-catalog` points at this file's raw
 GitHub URL). It is upstream's live Devin catalog (`router-for-me/models` main, `devin_models.json`) plus Devin
