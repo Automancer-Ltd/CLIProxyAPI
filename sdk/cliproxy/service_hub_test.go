@@ -46,7 +46,7 @@ func TestHubAntigravityDiscoveryDoesNotBypassAuthority(t *testing.T) {
 	defer server.Close()
 	s := &Service{}
 	a := &coreauth.Auth{ID: "fixture", Provider: "antigravity", HubAuthority: stoppedHubAuthority{}, Metadata: map[string]any{"project_id": "fixture"}}
-	_, status := s.probeAntigravityModelCapabilityHints(context.Background(), a, []string{server.URL}, "direct://", "fixture-secret", "fixture")
+	status := s.probeAntigravityModelCapabilityHints(context.Background(), a, nil, "", []string{server.URL}, "direct://", "fixture-secret", "fixture", "", "", "").status
 	if calls != 0 || status == antigravityProbeStatusSuccess {
 		t.Fatal("model discovery used revoked credential")
 	}

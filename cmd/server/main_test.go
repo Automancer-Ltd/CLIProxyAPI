@@ -256,3 +256,39 @@ func TestServicePluginHostDropsHostForHubAuthority(t *testing.T) {
 		t.Fatalf("servicePluginHost(nil cfg) = %v, %v, want the bootstrap host", got, err)
 	}
 }
+
+func TestParseObjectStoreAllowUnconditional(t *testing.T) {
+	tests := []struct {
+		name    string
+		raw     string
+		want    bool
+		wantErr bool
+	}{
+		{name: "empty defaults false", raw: "", want: false},
+		{name: "whitespace defaults false", raw: "   ", want: false},
+		{name: "true", raw: "true", want: true},
+		{name: "uppercase TRUE", raw: "TRUE", want: true},
+		{name: "numeric 1", raw: "1", want: true},
+		{name: "false", raw: "false", want: false},
+		{name: "numeric 0", raw: "0", want: false},
+		{name: "invalid value", raw: "yes", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, errParse := parseObjectStoreAllowUnconditional(tt.raw)
+			if tt.wantErr {
+				if errParse == nil {
+					t.Fatalf("parseObjectStoreAllowUnconditional(%q) error = nil, want error", tt.raw)
+				}
+				return
+			}
+			if errParse != nil {
+				t.Fatalf("parseObjectStoreAllowUnconditional(%q) unexpected error: %v", tt.raw, errParse)
+			}
+			if got != tt.want {
+				t.Fatalf("parseObjectStoreAllowUnconditional(%q) = %t, want %t", tt.raw, got, tt.want)
+			}
+		})
+	}
+}
