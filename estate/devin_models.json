@@ -120,6 +120,31 @@
       }
     },
     {
+      "id": "gpt-6-2-astra",
+      "object": "model",
+      "type": "devin",
+      "owned_by": "openai",
+      "display_name": "GPT-6.2 Astra",
+      "context_length": 1050000,
+      "max_completion_tokens": 64000,
+      "supportedInputModalities": [
+        "text",
+        "image"
+      ],
+      "supportedOutputModalities": [
+        "text"
+      ],
+      "thinking": {
+        "levels": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      }
+    },
+    {
       "id": "gpt-6-astra",
       "object": "model",
       "type": "devin",
@@ -583,6 +608,54 @@
       }
     },
     {
+      "id": "gemini-4-hydrogen",
+      "object": "model",
+      "type": "devin",
+      "owned_by": "google",
+      "display_name": "Gemini 4 Hydrogen",
+      "context_length": 1048576,
+      "max_completion_tokens": 64000,
+      "supportedInputModalities": [
+        "text",
+        "image"
+      ],
+      "supportedOutputModalities": [
+        "text"
+      ],
+      "thinking": {
+        "levels": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ]
+      }
+    },
+    {
+      "id": "gemini-4-neon",
+      "object": "model",
+      "type": "devin",
+      "owned_by": "google",
+      "display_name": "Gemini 4 Neon",
+      "context_length": 1048576,
+      "max_completion_tokens": 64000,
+      "supportedInputModalities": [
+        "text",
+        "image"
+      ],
+      "supportedOutputModalities": [
+        "text"
+      ],
+      "thinking": {
+        "levels": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ]
+      }
+    },
+    {
       "id": "gpt-5-6-sol",
       "object": "model",
       "type": "devin",
@@ -652,6 +725,31 @@
       "thinking": {
         "levels": [
           "none",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      }
+    },
+    {
+      "id": "gpt-6-2-sol",
+      "object": "model",
+      "type": "devin",
+      "owned_by": "openai",
+      "display_name": "GPT-6.2 Sol",
+      "context_length": 1050000,
+      "max_completion_tokens": 64000,
+      "supportedInputModalities": [
+        "text",
+        "image"
+      ],
+      "supportedOutputModalities": [
+        "text"
+      ],
+      "thinking": {
+        "levels": [
           "low",
           "medium",
           "high",
@@ -966,7 +1064,7 @@
       "object": "model",
       "type": "devin",
       "owned_by": "cognition",
-      "display_name": "SWE-2 Lightning",
+      "display_name": "SWE-2 Medium Ultrafast Lightning",
       "context_length": 262144,
       "max_completion_tokens": 64000,
       "supportedInputModalities": [

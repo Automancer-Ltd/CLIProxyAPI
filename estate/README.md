@@ -26,3 +26,9 @@ model, set `models.devin-catalog` back to `""` and delete this file.
   all from `devin models list --format json` on m6 (CLI 3000.14.30821). Text input only: image input is not
   confirmed. SWE-2.1 Lightning (`swe-2-1-*-lightning`, $5/$25 per million tokens on Pro) is left out on purpose so
   no lane reaches a paid variant.
+
+- 8 Dec 2026 (t33727): refreshed to upstream's live Devin catalog at v8.1.18. Upstream now lists `swe-2-1` too, but
+  this file keeps the limits measured from the Devin CLI (65,536 output, text input) rather than upstream's
+  64,000 with image. Upstream's new paid variants `swe-2-1-lightning`, `swe-2-flash-lightning` and
+  `nemotron-3-5-lightning` are left out, as SWE-2.1 Lightning was before; `TestEstateDevinCatalog` lists them.
+  New here from upstream: `gpt-6-2-astra`, `gpt-6-2-sol`, `gemini-4-hydrogen`, `gemini-4-neon`.
