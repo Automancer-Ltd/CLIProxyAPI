@@ -8,6 +8,10 @@ not listed yet. When upstream lists them, set `models.catalog` back to `""` so t
   Context 1M, output 512K, inputs text/image/audio/video from Meta's model page; thinking levels copied from
   `muse-spark-1.3`, not confirmed.
 
+- 8 Dec 2026 (t33722): refreshed to upstream's live catalog and added `muse-ember-1.1` (Meta released it 8 Dec
+  16:05 UTC; Waseem: move the factory from 1.0 to 1.1). Copied from `muse-ember-1.0`, not confirmed. Hubs
+  pointed at this file now serve it until upstream lists it; then set `models.catalog` back to `""`.
+
 `devin_models.json` is the Devin catalog the estate hubs load (`models.devin-catalog` points at this file's raw
 GitHub URL). It is upstream's live Devin catalog (`router-for-me/models` main, `devin_models.json`) plus Devin
 models upstream has not listed yet. A hub left on `devin-catalog: ""` refreshes from upstream every 3 hours and
