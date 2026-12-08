@@ -345,9 +345,9 @@ func TestMetaExecutor_PrepareConcurrentAccounts(t *testing.T) {
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/key" {
-			var req map[string]string
-			_ = json.NewDecoder(r.Body).Decode(&req)
-			dca := req["dca_token"]
+			// The estate fork mints like current Muse clients: an empty body with
+			// the DCA token as the bearer (t29199).
+			dca := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 			w.Header().Set("Content-Type", "application/json")
 			if dca == "dca:acct1" {
 				atomic.AddInt64(&count1, 1)

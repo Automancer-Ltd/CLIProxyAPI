@@ -41,7 +41,8 @@ func TestAntigravityDiscoveryChecksHubOwnershipAtDispatch(t *testing.T) {
 	service := &Service{}
 	for _, denied := range []bool{false, true} {
 		authority.denied = denied
-		hints, status := service.probeAntigravityModelCapabilityHints(context.Background(), auth, []string{upstream.URL}, "", "fixture-token", "fixture-client")
+		probe := service.probeAntigravityModelCapabilityHints(context.Background(), auth, nil, "", []string{upstream.URL}, "", "fixture-token", "fixture-client", "", "", "")
+		hints, status := probe.hints, probe.status
 		if denied {
 			if status != antigravityProbeStatusTransientError {
 				t.Fatalf("revoked owner status = %v", status)

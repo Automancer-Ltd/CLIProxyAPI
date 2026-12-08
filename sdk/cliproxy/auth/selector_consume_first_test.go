@@ -345,7 +345,7 @@ func TestDevinExhaustedWindowIsSpent(t *testing.T) {
 	if until, guarded := authIncludedSpentUntil(devin, now); !guarded || !until.Equal(weeklyReset) {
 		t.Fatalf("guard = %v until %v; want guarded until %v", guarded, until, weeklyReset)
 	}
-	if (authSelectionEligibility{}).allows(devin) {
+	if (authSelectionEligibility{}).allows(devin, "") {
 		t.Fatal("an exhausted Devin account is still eligible for routing")
 	}
 }

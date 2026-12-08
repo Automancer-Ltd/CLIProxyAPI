@@ -456,7 +456,8 @@ func TestValidateDevinModelsJSON_AggregatesThinkingVariants_Issue6141(t *testing
 }
 
 // TestEstateDevinCatalog checks estate/devin_models.json, the Devin catalog the estate hubs load through
-// models.devin-catalog: it must validate, keep every embedded (upstream) model, and add SWE-2.1 with its
+// models.devin-catalog: it must validate, keep every embedded (upstream) model except the paid
+// Lightning variants it omits on purpose, and add SWE-2.1 with its
 // five effort levels so devin/swe-2-1 at medium resolves to swe-2-1-medium.
 func TestEstateDevinCatalog(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "estate", "devin_models.json"))
@@ -475,9 +476,17 @@ func TestEstateDevinCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("embedded catalog invalid: %v", err)
 	}
+	// Paid "Lightning" variants added upstream after SWE-2.1 stay out of the estate
+	// catalog on purpose, so no lane reaches them (estate/README.md).
+	paidOmitted := map[string]bool{"swe-2-1-lightning": true, "swe-2-flash-lightning": true, "nemotron-3-5-lightning": true}
 	for _, m := range embedded {
-		if byID[m.ID] == nil {
+		if byID[m.ID] == nil && !paidOmitted[m.ID] {
 			t.Errorf("estate catalog drops embedded model %q", m.ID)
+		}
+	}
+	for id := range paidOmitted {
+		if byID[id] != nil {
+			t.Errorf("estate catalog serves paid variant %q", id)
 		}
 	}
 	swe21 := byID["swe-2-1"]

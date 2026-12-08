@@ -16,7 +16,8 @@ an upstream sync: squashing drops upstream's ancestry and makes the next sync re
 history. Upstream's own pull requests still target `dev`.
 
 Resolve conflicts without dropping consume-first routing, pins, holds, the paid-credits guard,
-`/v8/management/credentials/usage`, or `/hub`. Run `go test ./...` with the toolchain in `go.mod`
+`/v8/management/credentials/usage`, or `/hub`. [estate-patches.md](estate-patches.md) lists every patch the fork
+carries and why; at each sync, drop the ones upstream now covers and update that list. Run `go test ./...` with the toolchain in `go.mod`
 on a fleet build host, and compile `./cmd/server`. Authentication changes take the independent
 review route in the lane brief before merge.
 

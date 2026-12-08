@@ -11,6 +11,9 @@ not listed yet. When upstream lists them, set `models.catalog` back to `""` so t
 - 8 Dec 2026 (t33722): refreshed to upstream's live catalog and added `muse-ember-1.1` (Meta released it 8 Dec
   16:05 UTC; Waseem: move the factory from 1.0 to 1.1). Copied from `muse-ember-1.0`, not confirmed. Hubs
   pointed at this file now serve it until upstream lists it; then set `models.catalog` back to `""`.
+- 8 Dec 2026 (t33727): upstream sync to v8.1.18. Upstream's live catalog still lacks `muse-ember-1.1`, so
+  `models.catalog` stays on this file. The fork's embedded catalog (`internal/registry/models/models.json`) now
+  carries it too, so a hub that cannot reach GitHub at start still serves it.
 
 `devin_models.json` is the Devin catalog the estate hubs load (`models.devin-catalog` points at this file's raw
 GitHub URL). It is upstream's live Devin catalog (`router-for-me/models` main, `devin_models.json`) plus Devin
@@ -23,3 +26,9 @@ model, set `models.devin-catalog` back to `""` and delete this file.
   all from `devin models list --format json` on m6 (CLI 3000.14.30821). Text input only: image input is not
   confirmed. SWE-2.1 Lightning (`swe-2-1-*-lightning`, $5/$25 per million tokens on Pro) is left out on purpose so
   no lane reaches a paid variant.
+
+- 8 Dec 2026 (t33727): refreshed to upstream's live Devin catalog at v8.1.18. Upstream now lists `swe-2-1` too, but
+  this file keeps the limits measured from the Devin CLI (65,536 output, text input) rather than upstream's
+  64,000 with image. Upstream's new paid variants `swe-2-1-lightning`, `swe-2-flash-lightning` and
+  `nemotron-3-5-lightning` are left out, as SWE-2.1 Lightning was before; `TestEstateDevinCatalog` lists them.
+  New here from upstream: `gpt-6-2-astra`, `gpt-6-2-sol`, `gemini-4-hydrogen`, `gemini-4-neon`.

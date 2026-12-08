@@ -4,11 +4,12 @@
 package claude
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
 
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/codex"
+	"github.com/MoeForge/moego/json"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/misc"
 )
 
@@ -39,6 +40,12 @@ type ClaudeTokenStorage struct {
 
 	// OrganizationName is the display name returned by OAuth.
 	OrganizationName string `json:"organization_name,omitempty"`
+
+	// OrganizationType identifies the Anthropic organization plan type returned by OAuth.
+	OrganizationType string `json:"organization_type,omitempty"`
+
+	// RateLimitTier identifies the Anthropic rate-limit tier returned by OAuth.
+	RateLimitTier string `json:"rate_limit_tier,omitempty"`
 
 	// DeviceIDs contains the single device identity assigned to this credential.
 	DeviceIDs []string `json:"claude_device_ids,omitempty"`
@@ -84,5 +91,14 @@ func (ts *ClaudeTokenStorage) SaveTokenToFile(authFilePath string) error {
 		return fmt.Errorf("failed to merge metadata: %w", errMerge)
 	}
 
-	return codex.WriteJSONFileAtomic(authFilePath, data)
+	// Encode the token data as JSON before atomically replacing the target file
+	var buf bytes.Buffer
+	if errEncode := json.NewEncoder(&buf).Encode(data); errEncode != nil {
+		return fmt.Errorf("failed to encode token data: %w", errEncode)
+	}
+
+	if errWrite := misc.WriteFileAtomic(authFilePath, buf.Bytes(), 0o600); errWrite != nil {
+		return fmt.Errorf("failed to write token to file: %w", errWrite)
+	}
+	return nil
 }
