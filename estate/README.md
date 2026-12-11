@@ -14,6 +14,11 @@ not listed yet. When upstream lists them, set `models.catalog` back to `""` so t
 - 8 Dec 2026 (t33727): upstream sync to v8.1.18. Upstream's live catalog still lacks `muse-ember-1.1`, so
   `models.catalog` stays on this file. The fork's embedded catalog (`internal/registry/models/models.json`) now
   carries it too, so a hub that cannot reach GitHub at start still serves it.
+- 11 Dec 2026 (t35178): added `gpt-6.3-astra` (OpenAI's flagship model, released 11 Dec 2026; Waseem asked for it
+  served from the hub). Limits and thinking levels copied from `gpt-6.2-astra`: context 272,000, output 128,000,
+  efforts low/medium/high/xhigh/max, text and image input. Upstream's live catalog does not list it yet; the
+  embedded copy (`internal/registry/models/models.json`) carries it too, so a hub that cannot reach GitHub at
+  start still serves it. `TestEstateCatalogCarriesGPT63Astra` keeps both copies in step.
 
 `devin_models.json` is the Devin catalog the estate hubs load (`models.devin-catalog` points at this file's raw
 GitHub URL). It is upstream's live Devin catalog (`router-for-me/models` main, `devin_models.json`) plus Devin
