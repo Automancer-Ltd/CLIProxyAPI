@@ -53,3 +53,5 @@ jobs:
           echo "$pkgs"
           go vet $pkgs
           go test -count=1 $pkgs
+
+# friction test (delete me)
