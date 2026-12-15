@@ -16,6 +16,11 @@ covers, move what upstream relocated, and update this list in the same pull requ
   credits (#26).
 - **Lane usage ledger**: `X-CPA-Lane` records token usage per estate lane, read per window.
 
+- **Claude Code only** (`upstream.claude.non-claude-code-clients: serve|watch|refuse`): a gate at the top of
+  the Claude executor's Execute, ExecuteStream and CountTokens refuses (or logs) Claude OAuth requests that the
+  detector does not confirm as Claude Code ([estate-hub.md](estate-hub.md), "Claude subscriptions serve only
+  Claude Code").
+
 ## Usage and the dashboard
 
 - `/hub` dashboard and the provider usage refresher; `/v8/management/credentials/usage`.

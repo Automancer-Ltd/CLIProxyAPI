@@ -4575,7 +4575,7 @@ func warnLogUpstreamFailure(ctx context.Context, entry *log.Entry, provider, mod
 	if errors.Is(err, context.Canceled) {
 		return
 	}
-	if isRequestInvalidError(err) {
+	if isRequestInvalidError(err) || isClaudeCodeOnlyRefusal(err) {
 		return
 	}
 	if entry == nil {

@@ -143,6 +143,11 @@ type ClaudeConfig struct {
 	// URLs request the org:create_api_key scope in addition to ClaudeOAuthScope.
 	// Nil defaults to true to match native Claude Code.
 	OAuthIncludeCreateAPIKey *bool `yaml:"oauth-include-create-api-key,omitempty" json:"oauth-include-create-api-key,omitempty"`
+	// NonClaudeCodeClients decides what happens to a request for a Claude subscription
+	// (OAuth) credential that does not come from Claude Code: "serve" (default; cloaked
+	// as today), "watch" (serve and log the identity it claims) or "refuse" (403 before
+	// any upstream call, without cooling the credential). Unknown values act as "watch".
+	NonClaudeCodeClients string `yaml:"non-claude-code-clients,omitempty" json:"non-claude-code-clients,omitempty"`
 	// Cloak configures provider-wide defaults for cloaked Claude requests
 	// (such as entrypoint flavor and optional top-level system-prompt prefix).
 	// Per-credential auth attributes and per-key cloak blocks override these values.

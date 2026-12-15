@@ -191,6 +191,39 @@ The catalogue source is hot-reloaded with the config, so switching it needs no b
 edit the `models:` block in place, confirm `config file changed, reloading` in `~/Library/Logs/hub.log`,
 then `GET /v1/models` lists `devin/swe-2-1`. Undo by setting `devin-catalog: ""` again.
 
+## Claude subscriptions serve only Claude Code
+
+Waseem's rule (26 Oct 2026): a Claude subscription is used only through Claude Code. Anthropic permits
+subscription sign-in only for Claude Code and its own apps, so a cloaked request from another client
+risks the account. `upstream.claude.non-claude-code-clients` enforces it for Claude OAuth credentials:
+
+- `serve` (the default): today's behaviour; other clients are cloaked as Claude Code.
+- `watch`: serve, and log each request that is not from Claude Code at warn level, as
+  `claude-code-only: would refuse ...` with its claimed `user_agent`, `x_app`, `entrypoint`, the
+  detection signals, `path`, `client_ip`, `model` and `source_format`.
+- `refuse`: answer 403 ("Claude subscriptions on this hub serve only Claude Code ...") before any
+  translation or upstream call. The error is request-scoped: no credential cools down and rotation stops.
+
+A request counts as Claude Code (`helps.IsClaudeCodeClient`) when the existing detector confirms it, or
+when it sends `X-App: cli` (or `cli-bg`), a `claude-cli/<version> (external, <entrypoint>)` User-Agent of
+any version, and one Claude Code marker: the `claude-code-20250219` beta, a `metadata.user_id`, or
+`X-Claude-Code-Session-Id`. The detector's version window and measured helper profiles are not used for
+identity, because a Claude Code update would otherwise be refused on every request.
+
+The refusal is its own error type: operator `request-scoped-errors` rules never apply to it, and it is not
+recorded against the credential (no failure count, cooldown or persist), like the Antigravity rejection.
+
+Limits:
+- The gate reads only what the client sends. It stops honest misconfiguration, such as another harness
+  pointed at the hub. A client that deliberately imitates Claude Code's headers and body passes, and does not
+  appear in the `watch` log.
+- A model id served by both a Claude OAuth credential and another provider is refused or served depending on
+  which credential the scheduler picks first. On m6 the Claude model ids are served only by Claude OAuth.
+- `HttpRequest` (the usage refresher and management calls) is not gated; it carries no client traffic.
+
+Run `watch` first and check the log holds no real Claude Code before switching to `refuse`. The setting
+hot-reloads with the config, and `serve` rolls it back.
+
 ## Antigravity is agy's alone (t15617)
 
 Waseem's Antigravity allowance is spent only by agy (decision 2.5 B). agy runs in API-key mode
