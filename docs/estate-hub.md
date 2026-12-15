@@ -38,7 +38,8 @@ Build the deployed artifacts from the verified commit (the merged `main` commit,
 both candidates' SHA256 lines:
 
 ```bash
-scripts/estate-build.sh dist      # dist/cliproxyapi-darwin-arm64 (m6) and dist/cliproxyapi-linux-amd64 (standbys)
+scripts/estate-build.sh dist      # prints "candidates dist/<commit>-<time>-<pid>": cliproxyapi-darwin-arm64 (m6),
+                                  # cliproxyapi-linux-amd64 (standbys) and SHA256SUMS; each run gets its own folder
 ```
 
 The toolchain stays in `ESTATE_BUILD_CACHE` (default `$TMPDIR/estate-build`); run the tests with it as

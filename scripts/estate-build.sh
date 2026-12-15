@@ -3,8 +3,9 @@
 #
 #   scripts/estate-build.sh [OUT_DIR]
 #
-# Writes cliproxyapi-darwin-arm64 (m6) and cliproxyapi-linux-amd64 (auto-bee, auto-vps) to OUT_DIR
-# (default ./dist), each with Version/Commit/BuildDate embedded, and prints their SHA256 lines.
+# Writes cliproxyapi-darwin-arm64 (m6) and cliproxyapi-linux-amd64 (auto-bee, auto-vps), each with
+# Version/Commit/BuildDate embedded, into a new folder OUT_DIR/<commit>-<UTC time>-<pid> (OUT_DIR defaults
+# to ./dist) with their SHA256SUMS, and prints "candidates <folder>" and the checksums.
 # It refuses a dirty tree and a commit without the Codex refresh journal (hub-release.py needs both).
 #
 # No Go on the host (m6 has none): it downloads the go.mod toolchain for this OS into
@@ -77,58 +78,26 @@ fi
 export GOTOOLCHAIN=local GOPATH="$cache/gopath" GOCACHE="$cache/gocache" GOMODCACHE="$cache/gopath/pkg/mod"
 revision=$(git rev-parse HEAD)
 ldflags="-X main.Version=estate-${revision:0:8} -X main.Commit=$revision -X main.BuildDate=$(date -u +%FT%TZ)"
-# Build both into a private folder first, so a failed build never leaves one new and one old candidate.
+# Build both into a private folder, then publish it with one rename to a folder no other run uses.
+# A failed build publishes nothing, and overlapping builds each get their own folder, so a pair is never
+# mixed and no lock is needed (reviews of PR #104, 15 Dec 2026).
 mkdir -p "$out"
 stage=$(mktemp -d "${out%/}/.estate-build.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 "$gobin" build -ldflags "$ldflags" -o "$stage/cliproxyapi-darwin-arm64" ./cmd/server
 GOOS=linux GOARCH=amd64 CGO_ENABLED=0 "$gobin" build -ldflags "$ldflags" -o "$stage/cliproxyapi-linux-amd64" ./cmd/server
-# One publisher per output folder: an overlapping build waits, so its pair cannot interleave with ours.
-# A lock left by a dead process is taken over.
-lock=$out/.estate-build.lock
-waited=0
-until mkdir "$lock" 2>/dev/null; do
-	holder=$(cat "$lock/pid" 2>/dev/null || true)
-	if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
-		rm -rf "${lock:?}"
-		continue
-	fi
-	if [ "$waited" -ge 600 ]; then
-		echo "estate-build: $out is still being published by process ${holder:-unknown} after 10 minutes" >&2
-		exit 6
-	fi
-	sleep 1
-	waited=$((waited + 1))
-done
-echo $$ >"$lock/pid"
-trap 'rm -rf "$stage" "$lock"' EXIT
-
-# Publish the pair together: keep the previous pair, and put it back if either move fails.
-mkdir "$stage/prev"
-for f in cliproxyapi-darwin-arm64 cliproxyapi-linux-amd64; do
-	if [ -e "$out/$f" ]; then cp -p "$out/$f" "$stage/prev/$f"; fi
-done
-if ! { mv -f "$stage/cliproxyapi-darwin-arm64" "$out/" && mv -f "$stage/cliproxyapi-linux-amd64" "$out/"; }; then
-	restored=1
-	for f in cliproxyapi-darwin-arm64 cliproxyapi-linux-amd64; do
-		if [ -e "$stage/prev/$f" ]; then
-			cmp -s "$stage/prev/$f" "$out/$f" || cp -p "$stage/prev/$f" "$out/$f" || restored=0
-		else
-			rm -f "$out/$f" || restored=0
-		fi
-	done
-	if [ "$restored" = 1 ]; then
-		echo "estate-build: could not publish both candidates to $out; the previous pair is back" >&2
+(
+	cd "$stage"
+	if command -v sha256sum >/dev/null 2>&1; then
+		sha256sum cliproxyapi-darwin-arm64 cliproxyapi-linux-amd64
 	else
-		echo "estate-build: could not publish both candidates to $out, nor restore the previous pair; do not release from it" >&2
+		shasum -a 256 cliproxyapi-darwin-arm64 cliproxyapi-linux-amd64
 	fi
-	exit 5
-fi
+) >"$stage/SHA256SUMS"
+final="$out/${revision:0:12}-$(date -u +%Y%m%dT%H%M%SZ)-$$"
+mv "$stage" "$final"
+trap - EXIT
 
 echo "revision $revision"
-cd "$out"
-if command -v sha256sum >/dev/null 2>&1; then
-	sha256sum cliproxyapi-darwin-arm64 cliproxyapi-linux-amd64
-else
-	shasum -a 256 cliproxyapi-darwin-arm64 cliproxyapi-linux-amd64
-fi
+echo "candidates $final"
+cat "$final/SHA256SUMS"

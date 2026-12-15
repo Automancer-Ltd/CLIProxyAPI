@@ -543,18 +543,11 @@ func (s *Service) antigravityAccountProbeCurrent(probe *antigravityAccountProbe)
 		s.antigravityCapabilityKey(current) == probe.routeKey && antigravityProbeToken(current) == probe.token
 }
 
-// antigravityProbeToken is the stored OAuth access token a probe binds to. Admission and the freshness
-// check must read it the same way, and accept the legacy accessToken spelling the readiness check accepts
-// (reviews of PR #104, 15 Dec 2026).
+// antigravityProbeToken is the credential a probe binds to: the same reader the catalog request uses
+// (coreauth.AntigravityAccessToken: access_token, the legacy accessToken spelling, or an API-key login's key),
+// so admission, the freshness check and the request agree (reviews of PR #104, 15 Dec 2026).
 func antigravityProbeToken(auth *coreauth.Auth) string {
-	if auth == nil {
-		return ""
-	}
-	token, _ := auth.Metadata["access_token"].(string)
-	if strings.TrimSpace(token) == "" {
-		token, _ = auth.Metadata["accessToken"].(string)
-	}
-	return strings.TrimSpace(token)
+	return strings.TrimSpace(coreauth.AntigravityAccessToken(auth))
 }
 
 // Run after the manager/config mutation. New probes check current state while
