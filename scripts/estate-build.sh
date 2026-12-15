@@ -55,23 +55,31 @@ import json, sys
 name = sys.argv[1]
 print(next(f["sha256"] for r in json.load(sys.stdin) for f in r["files"] if f["filename"] == name))
 ' "$archive")
-		curl -fsSL -o "$cache/$archive" "https://go.dev/dl/$archive"
+		# Download and unpack privately, then install with one rename: an overlapping run on the same
+		# empty cache either wins the rename or finds a complete toolchain already there.
+		work=$(mktemp -d "$cache/.$want.XXXXXX")
+		curl -fsSL -o "$work/$archive" "https://go.dev/dl/$archive"
 		if command -v sha256sum >/dev/null 2>&1; then
-			actual=$(sha256sum "$cache/$archive" | cut -d' ' -f1)
+			actual=$(sha256sum "$work/$archive" | cut -d' ' -f1)
 		else
-			actual=$(shasum -a 256 "$cache/$archive" | cut -d' ' -f1)
+			actual=$(shasum -a 256 "$work/$archive" | cut -d' ' -f1)
 		fi
 		if [ "$actual" != "$expected" ]; then
-			rm -f "$cache/$archive"
+			rm -rf "${work:?}"
 			echo "estate-build: $archive SHA256 $actual does not match go.dev's $expected" >&2
 			exit 4
 		fi
-		rm -rf "$cache/$want.tmp"
-		mkdir -p "$cache/$want.tmp"
-		tar -xzf "$cache/$archive" -C "$cache/$want.tmp"
-		rm -rf "${cache:?}/${want:?}"
-		mv "$cache/$want.tmp" "$cache/$want"
-		rm -f "$cache/$archive"
+		mkdir "$work/root"
+		tar -xzf "$work/$archive" -C "$work/root"
+		if [ -x "$gobin" ]; then
+			: # another run finished installing it meanwhile
+		elif ! { mv "$work/root" "$cache/$want" 2>/dev/null && [ -x "$gobin" ]; }; then
+			rm -rf "${work:?}"
+			echo "estate-build: could not install $want into $cache" >&2
+			exit 4
+		fi
+		# A rename that raced another install lands inside it as root/; it is not needed.
+		rm -rf "${work:?}" "${cache:?}/${want:?}/root"
 	fi
 fi
 
@@ -94,9 +102,19 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 "$gobin" build -ldflags "$ldflags" -o "$st
 		shasum -a 256 cliproxyapi-darwin-arm64 cliproxyapi-linux-amd64
 	fi
 ) >"$stage/SHA256SUMS"
-final="$out/${revision:0:12}-$(date -u +%Y%m%dT%H%M%SZ)-$$"
+# The name carries the private folder's unique suffix. If it exists anyway (two hosts sharing OUT_DIR
+# with the same commit, second and suffix), stop: mv would nest the new pair inside the old folder.
+final="$out/${revision:0:12}-$(date -u +%Y%m%dT%H%M%SZ)-${stage##*.estate-build.}"
+if [ -e "$final" ]; then
+	echo "estate-build: $final already exists; not publishing over it" >&2
+	exit 5
+fi
 mv "$stage" "$final"
 trap - EXIT
+if [ -e "$final/${stage##*/}" ]; then
+	echo "estate-build: $final appeared during publishing; the new pair is in $final/${stage##*/}, do not release from $final" >&2
+	exit 5
+fi
 
 echo "revision $revision"
 echo "candidates $final"
