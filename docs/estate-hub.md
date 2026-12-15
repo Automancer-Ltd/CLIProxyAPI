@@ -460,6 +460,15 @@ storage, as the stock panel does. It is one HTML file embedded in the binary, wi
 and it is turned off with the stock panel (`management.disable-control-panel: true`) or when the
 management API is off.
 
+That key can read and replace every stored credential, so the page is served under a strict
+Content-Security-Policy (t38202): only its one inline `<script>` runs, allowed by a SHA-256 hash the
+server computes from the embedded file at start; it may fetch only from the hub itself
+(`connect-src 'self'`); and no other site may frame it (`frame-ancestors 'none'`, `X-Frame-Options:
+DENY`). Markup that slips into the page (an account name that escapes `esc()`, say) cannot run code
+or send the key elsewhere. Keep the page to one `<script>` block with listeners attached in it:
+an inline `on...=` handler or a second script block is blocked by the browser, and
+`go test ./internal/api -run TestHubDashboardContentSecurityPolicy` fails on either.
+
 The page is one list, phone first, in the order consume-first spends (Waseem, 28 Oct 2026: "one
 table, shown graphically, with proper logos for each service, showing a bar, allowance left, in
 spend-first order, resets shown alongside ... closer to what sysdash shows"). Above it is only the

@@ -8,6 +8,9 @@
 # change elsewhere can break them without touching their files.
 # GitHub disabled this fork's workflows around 8 Nov 2026; they were re-enabled
 # 3 Dec 2026 through the Actions tab banner (t31934).
+# The govulncheck job fails when the hub's code reaches a known vulnerability in
+# Go or a dependency, so a new advisory surfaces on the next pull request
+# instead of sitting in the live hub (t38202).
 name: estate-ci
 
 on:
@@ -53,3 +56,15 @@ jobs:
           echo "$pkgs"
           go vet $pkgs
           go test -count=1 $pkgs
+
+  govulncheck:
+    runs-on: ${{ fromJSON(vars.CI_RUNNER || '"ubuntu-24.04"') }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Reachable known vulnerabilities
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
