@@ -2,6 +2,7 @@ package cliproxy
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -86,10 +87,76 @@ func TestAntigravityDeletedAccountCannotStartQueuedProbe(t *testing.T) {
 	auth, _ := svc.coreManager.Register(t.Context(), antigravityTestAuth("queued-removed", "http://127.0.0.1:1"))
 	key := svc.antigravityCapabilityKey(auth)
 	svc.applyCoreAuthRemoval(t.Context(), auth.ID)
-	ctx, finish, active := svc.beginAntigravityAccountProbe(t.Context(), auth, key, "flight", "token-queued-removed")
+	ctx, finish, active, _ := svc.beginAntigravityAccountProbe(t.Context(), auth, key, "flight", "token-queued-removed")
 	defer finish()
 	if active || ctx.Err() == nil {
 		t.Fatal("removed account started a late queued probe")
+	}
+}
+
+func TestAntigravityProbeTokenRotationMidRequestPublishesNothing(t *testing.T) {
+	resetAntigravityCapabilityCache()
+	t.Cleanup(resetAntigravityCapabilityCache)
+
+	started, release := make(chan struct{}), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer old-access-token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		close(started)
+		<-release
+		_, _ = fmt.Fprint(w, `{"models":{"rotated-model":{"maxTokens":1}}}`)
+	}))
+	ctx, cancel := context.WithCancel(t.Context())
+	manager := coreauth.NewManager(nil, nil, nil)
+	svc := &Service{cfg: &config.Config{}, coreManager: manager}
+	t.Cleanup(func() { cancel(); svc.WaitAntigravityProbes(); server.Close() })
+
+	auth := antigravityTestAuth("rotated-mid-request", server.URL)
+	auth.Metadata["access_token"] = "old-access-token"
+	// A stable refresh grant keeps the capability cache key identical across
+	// the access-token rotation, matching the real stale-catalog scenario.
+	auth.Metadata["refresh_token"] = "refresh-token-1"
+	registered, errRegister := manager.Register(ctx, auth)
+	if errRegister != nil {
+		t.Fatal(errRegister)
+	}
+	t.Cleanup(func() { GlobalModelRegistry().UnregisterClient(registered.ID) })
+
+	resultCh := make(chan antigravityModelCapabilityHints, 1)
+	go func() {
+		_, hints := svc.fetchAntigravityModelCapabilityHints(ctx, registered)
+		resultCh <- hints
+	}()
+	<-started
+	// Hold the probe mutex so the auth-change watcher cannot cancel the
+	// in-flight probe before its response lands: this reproduces the window
+	// where the credential rotated but the watcher has not run yet.
+	svc.antigravityProbeMu.Lock()
+	updated := registered.Clone()
+	updated.Metadata["access_token"] = "new-access-token"
+	if _, errUpdate := manager.Update(ctx, updated); errUpdate != nil {
+		svc.antigravityProbeMu.Unlock()
+		t.Fatal(errUpdate)
+	}
+	close(release)
+	key := svc.antigravityCapabilityKey(registered)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		antigravityCapabilityMu.RLock()
+		published := antigravityCapabilityCache[key].hints.ModelIDs != nil
+		antigravityCapabilityMu.RUnlock()
+		if published {
+			svc.antigravityProbeMu.Unlock()
+			t.Fatal("probe published the old token's catalog after the credential rotated")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	svc.antigravityProbeMu.Unlock()
+	hints := <-resultCh
+	if _, ok := hints.ModelIDs["rotated-model"]; ok {
+		t.Fatal("stale probe returned hints for a rotated credential")
 	}
 }
 
@@ -173,7 +240,7 @@ func TestAntigravityTerminalRefreshFailureCancelsAndBlocksProbe(t *testing.T) {
 
 	// Late queued probe using the old snapshot must also be rejected at admission.
 	key := svc.antigravityCapabilityKey(registered)
-	probeCtx, finish, active := svc.beginAntigravityAccountProbe(ctx, registered, key, "flight", "token-terminal-refresh-cancel")
+	probeCtx, finish, active, _ := svc.beginAntigravityAccountProbe(ctx, registered, key, "flight", "token-terminal-refresh-cancel")
 	defer finish()
 	if active || probeCtx.Err() == nil {
 		t.Fatal("terminally unauthenticated account started a late queued probe")

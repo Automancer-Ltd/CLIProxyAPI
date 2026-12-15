@@ -450,7 +450,7 @@ type antigravityAccountProbe struct {
 	cancel    context.CancelFunc
 }
 
-func (s *Service) beginAntigravityAccountProbe(parent context.Context, auth *coreauth.Auth, routeKey, flightKey, token string) (context.Context, func(), bool) {
+func (s *Service) beginAntigravityAccountProbe(parent context.Context, auth *coreauth.Auth, routeKey, flightKey, token string) (context.Context, func(), bool, *antigravityAccountProbe) {
 	ctx, cancel := context.WithCancel(parent)
 	s.cfgMu.RLock()
 	lifetime := s.antigravityContext
@@ -521,9 +521,9 @@ func (s *Service) beginAntigravityAccountProbe(parent context.Context, auth *cor
 	}
 	if !valid {
 		cleanup()
-		return ctx, func() {}, false
+		return ctx, func() {}, false, nil
 	}
-	return ctx, cleanup, true
+	return ctx, cleanup, true, probe
 }
 
 // Caller holds antigravityProbeMu, making tracking and invalidation indivisible.
