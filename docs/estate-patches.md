@@ -31,14 +31,23 @@ covers, move what upstream relocated, and update this list in the same pull requ
   - 15 Dec 2026: upstream moved those refreshes into `sdk/auth` (`codex_grant.go`, `claude_grant.go`,
     `xai_grant.go`, `meta_grant.go`, `antigravity_grant.go`). The once-only refresh, the partial receipts, and Meta's
     `subs_usage` record moved with them. Upstream's new `helps.NewMetaHTTPClient` lacked the transport guard;
-    the fork adds it.
+    the fork adds it. Upstream's new public `sdk/auth.RefreshCredential` refuses an authority-held login (it
+    would rotate the grant behind the authority). Upstream's Codex refresh now claims a legacy grant in the
+    refresh journal first, on the hub path too; an unavailable journal stops that refresh, which is the safe side.
+  - Known gap, older than the sync: the Antigravity AICode background probe's token exchange builds a client
+    without the fence (`sdk/cliproxy/antigravity_models.go`), so a queued probe can dispatch after the authority
+    changes. Tracked in the Tracker (automancer/estate-hub).
+- **Codex rejected grant**: a forced refresh that finds only an already-rejected grant answers "sign in again"
+  instead of returning the stale token. Upstream's planner covers it only when the grant has a known expiry.
 - **Ineffective-refresh backoff** by remaining validity (t25903).
 - **Native-file failover**: config watching and the standby's credential mirror (#61, automancer-ops
   `docs/hub-failover.md`).
 
 ## Provider behaviour
 
-- Antigravity: TOS deactivation kept, Muse Code pins (t20568); the `antigravity-keys` agy-only client key
+- Antigravity: the executor reads stored tokens with `AntigravityAccessToken`, so legacy `accessToken` records
+  match upstream's readiness check (15 Dec 2026; upstream read only `access_token`); TOS deactivation kept, Muse
+  Code pins (t20568); the `antigravity-keys` agy-only client key
   (`access.antigravity-keys`, t15617); a `TransportDecorator` on the model probe.
 - OpenCode Go: a concurrency-limit 429 is a short retry, not quota (#90).
 - OpenAI-compatible: content lists are flattened into `content` and `reasoning_content` (t29368).
@@ -64,12 +73,13 @@ covers, move what upstream relocated, and update this list in the same pull requ
 
 ## Dropped at the 15 Dec 2026 sync
 
-- The fork's 401 for a forced refresh of an already-rejected Codex grant: upstream now refuses any rejected grant
-  with "refresh token is invalid; sign-in required".
 - Partial cherry-picks of upstream's Persistent mode (PR #102): the merge brings the same commits.
 - `estate/models.json` and `TestEstateCatalogCarriesGPT63Astra`.
 
 ## Test changes against upstream
+
+- `internal/runtime/executor/estate_review_regression_test.go` and `sdk/auth/refresh_registry_hub_test.go`: the
+  review's three refresh findings (15 Dec 2026).
 
 - `internal/home` `TestEnsureClientsWaitsForPreviousTargetClose`: 10 s instead of 1 s to see `ensureClients`
   continue, which a loaded full-suite run missed (15 Dec 2026).
