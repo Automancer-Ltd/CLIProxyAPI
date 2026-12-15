@@ -19,6 +19,11 @@ not listed yet. When upstream lists them, set `models.catalog` back to `""` so t
   efforts low/medium/high/xhigh/max, text and image input. Upstream's live catalog does not list it yet; the
   embedded copy (`internal/registry/models/models.json`) carries it too, so a hub that cannot reach GitHub at
   start still serves it. `TestEstateCatalogCarriesGPT63Astra` keeps both copies in step.
+- 15 Dec 2026: refreshed to upstream's live catalog, which now lists every model this file added (`gpt-6.3-astra`,
+  `muse-ember-1.0`, `muse-ember-1.1`) and declares Codex work modes (`thinking.modes`). Codex 0.177 sends the
+  Persistent mode as `reasoning.effort: "disabled"`; the hub only accepts it for a model whose catalog entry lists
+  `persistent` in `modes`, so without this refresh Persistent failed with `level "disabled" not supported`. This
+  file is now identical to upstream's, so `models.catalog` can go back to `""`.
 
 `devin_models.json` is the Devin catalog the estate hubs load (`models.devin-catalog` points at this file's raw
 GitHub URL). It is upstream's live Devin catalog (`router-for-me/models` main, `devin_models.json`) plus Devin
