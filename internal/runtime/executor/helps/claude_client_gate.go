@@ -33,6 +33,8 @@ func ClaudeNonClaudeCodeMode(cfg *config.Config) string {
 		return ClaudeNonClaudeCodeServe
 	case ClaudeNonClaudeCodeRefuse:
 		return ClaudeNonClaudeCodeRefuse
+	case ClaudeNonClaudeCodeWatch:
+		return ClaudeNonClaudeCodeWatch
 	default:
 		if _, warned := warnedClaudeNonClaudeCodeModes.LoadOrStore(mode, true); !warned {
 			log.Warnf("upstream.claude.non-claude-code-clients: unknown value %q acts as %q", mode, ClaudeNonClaudeCodeWatch)
