@@ -59,18 +59,23 @@ jobs:
             comm -12 - "$RUNNER_TEMP/root-go-package-dirs" | sed "s|^$PWD/|./|")
           echo "packages:"
           echo "$pkgs"
-          # Pack the packages into SHARDS bins by source size (a cheap proxy
+          # Never more shards than packages: empty shards would still bill a
+          # runner each.
+          count=$(echo "$pkgs" | grep -c .)
+          n=$(( count < SHARDS ? count : SHARDS ))
+          [ "$n" -lt 1 ] && n=1
+          # Pack the packages into n bins by source size (a cheap proxy
           # for compile cost), heaviest first, so the slow executor/auth
           # packages land on different runners.
           matrix=$(echo "$pkgs" | while read -r pkg; do
               dir="${pkg#./}"; [ "$dir" = "$pkg" ] && dir="$pkg"
               bytes=$(find "$dir" -maxdepth 1 -name '*.go' -exec cat {} + 2>/dev/null | wc -c)
               printf '%s %s\n' "$bytes" "$pkg"
-            done | sort -rn | awk -v n="$SHARDS" '
+            done | sort -rn | awk -v n="$n" '
               BEGIN{for(i=0;i<n;i++){load[i]=0; out[i]=""}}
               {w=$1; pkg=$2; best=0; for(i=1;i<n;i++) if(load[i]<load[best]) best=i
                load[best]+=w; out[best]=out[best] " " pkg}
-              END{printf "["; for(i=0;i<n;i++){printf "%s{\"shard\":%d,\"packages\":\"%s\"}", (i?",":""), i, out[i]}; print "]"}')
+              END{printf "{\"include\":["; for(i=0;i<n;i++){printf "%s{\"shard\":%d,\"packages\":\"%s\"}", (i?",":""), i, out[i]}; print "]}"}')
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           echo "$matrix"
 
