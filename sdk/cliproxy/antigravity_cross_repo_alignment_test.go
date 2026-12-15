@@ -279,7 +279,7 @@ func TestCrossRepoAlignmentServiceKVCapabilitiesAndToken200RPC(t *testing.T) {
 					Metadata: map[string]any{"refresh_token": rt},
 				}
 				credKey := antigravityAICodeProbeCredentialKey(auth, rt)
-				_, status, errTok := acquireAntigravityAICodeAccessToken(t.Context(), credKey, rt, "direct")
+				_, status, errTok := acquireAntigravityAICodeAccessToken(t.Context(), nil, credKey, rt, "direct")
 				if errTok == nil {
 					t.Fatalf("acquireAntigravityAICodeAccessToken(%s) error = nil, want error", tc.name)
 				}

@@ -37,9 +37,9 @@ covers, move what upstream relocated, and update this list in the same pull requ
     `RunHubRefresh` callback; otherwise a direct SDK call would rotate a one-use grant behind the authority.
     Upstream's Codex refresh claims a legacy grant in the refresh journal first. The hub path skips that journal
     (the coordinator keeps its own bookkeeping) and refuses a login that still carries an unresolved legacy claim.
-  - Known gap, older than the sync: the Antigravity AICode background probe's token exchange builds a client
-    without the fence (`sdk/cliproxy/antigravity_models.go`), so a queued probe can dispatch after the authority
-    changes. Tracked as t38224; it blocks switching the hub authority on.
+  - 15 Dec 2026 (t38224): the Antigravity AICode background probe's refresh_token exchange now builds its client
+    through `coreauth.GuardHubTransport` (`sdk/cliproxy/antigravity_models.go`), so a queued probe is refused at
+    dispatch after the authority changes or stops. `TestAICodeProbeTokenExchangeFencedByHubAuthority` proves it.
 - **Codex rejected grant**: a forced refresh that finds only an already-rejected grant answers "sign in again"
   instead of returning the stale token. Upstream's planner covers it only when the grant has a known expiry.
 - **Ineffective-refresh backoff** by remaining validity (t25903).
@@ -71,7 +71,9 @@ covers, move what upstream relocated, and update this list in the same pull requ
 ## CI and docs
 
 - `.github/workflows/estate-ci.yml` is the fork's only CI; upstream's workflows are disabled on the fork (t10411).
-  Job timeout is the stuck-job floor, 20 minutes (15 Dec 2026).
+  Job timeout is the stuck-job floor, 20 minutes; `main` requires `build-and-test`; a govulncheck job (t38202)
+  (15 Dec 2026).
+- `/hub` carries a strict Content-Security-Policy, since the page holds the management key (t38202).
 - `scripts/estate-build.sh` builds both release candidates (15 Dec 2026).
 - `docs/estate-hub.md`, `docs/estate-hub-plan.md`, `docs/t3-code.md`, this file.
 
