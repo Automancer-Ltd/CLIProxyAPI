@@ -236,10 +236,30 @@ func shouldSkipAntigravityModelProbe(auth *coreauth.Auth, now time.Time) bool {
 	if now.IsZero() {
 		now = antigravityNowFunc()
 	}
-	if !auth.HasValidAccessToken(now) {
+	if !auth.HasValidAccessToken(now) && !antigravityProbeHasAPIKeyCredential(auth) {
 		return true
 	}
 	return isAntigravityTokenTerminallySuppressed(auth)
+}
+
+// antigravityProbeAccessToken is the credential the catalog probe sends: the stored access token
+// (access_token or the legacy accessToken spelling), or for an API-key login its key from the attributes.
+// Metadata may be nil for an attribute-only login, which is why this reader is nil-safe.
+func antigravityProbeAccessToken(auth *coreauth.Auth) string {
+	if token := strings.TrimSpace(coreauth.AntigravityAccessToken(auth)); token != "" {
+		return token
+	}
+	if auth != nil && auth.AuthKind() == coreauth.AuthKindAPIKey {
+		return strings.TrimSpace(auth.Attributes[coreauth.AttributeAPIKey])
+	}
+	return ""
+}
+
+// antigravityProbeHasAPIKeyCredential reports an API-key login with no stored access token. Its key has
+// no expiry, so readiness accepts it whenever the key is present. An expired stored token still fails.
+func antigravityProbeHasAPIKeyCredential(auth *coreauth.Auth) bool {
+	return auth != nil && auth.AuthKind() == coreauth.AuthKindAPIKey &&
+		strings.TrimSpace(coreauth.AntigravityAccessToken(auth)) == "" && antigravityProbeAccessToken(auth) != ""
 }
 
 func (s *Service) pruneStaleAntigravityTerminalFailures(candidates []antigravityTerminalFailureRef) {
@@ -1265,7 +1285,7 @@ func (s *Service) fetchAntigravityModelCapabilityHintsForAuth(ctx context.Contex
 // Return the key captured with the HTTP User-Agent so publication cannot label a
 // result with a version resolved before or after the actual probe snapshot.
 func (s *Service) fetchAntigravityModelCapabilityHints(ctx context.Context, auth *coreauth.Auth) (string, antigravityModelCapabilityHints) {
-	if auth == nil || auth.Metadata == nil || shouldSkipAntigravityModelProbe(auth, antigravityNowFunc()) || s.antigravityHomeEnabled() {
+	if auth == nil || shouldSkipAntigravityModelProbe(auth, antigravityNowFunc()) || s.antigravityHomeEnabled() {
 		return "", antigravityModelCapabilityHints{}
 	}
 	if ctx == nil {
@@ -1285,8 +1305,7 @@ func (s *Service) fetchAntigravityModelCapabilityHints(ctx context.Context, auth
 	cacheKey := antigravityCapabilityKeyForRouteWithAICode(auth, effectiveEndpoint, proxyURL, userAgent, aicodeMode)
 	routeFingerprint := antigravityCapabilityRouteFingerprintWithAICode(auth, proxyURL, userAgent, aicodeMode)
 	snapshotRouteFingerprint := antigravitySnapshotRouteFingerprint(auth, aicodeMode)
-	accessToken, _ := auth.Metadata["access_token"].(string)
-	accessToken = strings.TrimSpace(accessToken)
+	accessToken := antigravityProbeAccessToken(auth)
 	if accessToken == "" || ctx.Err() != nil {
 		return cacheKey, s.cachedAntigravityHintsForKey(auth, effectiveEndpoint, routeFingerprint, cacheKey, aicodeMode)
 	}
@@ -1404,8 +1423,7 @@ func (s *Service) fetchAntigravityModelCapabilityHints(ctx context.Context, auth
 			if !exists || currentAuth == nil || currentAuth.RegistrationEpoch != auth.RegistrationEpoch {
 				return s.cachedAntigravityHintsForKey(auth, effectiveEndpoint, routeFingerprint, cacheKey, aicodeMode), nil
 			}
-			currentToken, _ := currentAuth.Metadata["access_token"].(string)
-			if strings.TrimSpace(currentToken) != accessToken {
+			if antigravityProbeAccessToken(currentAuth) != accessToken {
 				return s.cachedAntigravityHintsForKey(auth, effectiveEndpoint, routeFingerprint, cacheKey, aicodeMode), nil
 			}
 			probeAuth = currentAuth
@@ -3186,8 +3204,7 @@ func (s *Service) refreshAntigravityModels(ctx context.Context) {
 		snapshot := auth.Clone()
 		key := s.antigravityCapabilityKey(snapshot)
 		routeFP := s.antigravitySnapshotRouteFingerprint(snapshot)
-		token, _ := snapshot.Metadata["access_token"].(string)
-		failureKey := antigravityTokenFailureKey(key, strings.TrimSpace(token))
+		failureKey := antigravityTokenFailureKey(key, antigravityProbeAccessToken(snapshot))
 		epoch := GlobalModelRegistry().ClientRegistrationEpoch(snapshot.ID)
 		antigravityCapabilityMu.RLock()
 		entry := antigravityCapabilityCache[key]
@@ -3224,8 +3241,7 @@ func (s *Service) nextAntigravityModelRefreshDelay() time.Duration {
 			continue
 		}
 		key := s.antigravityCapabilityKey(auth)
-		token, _ := auth.Metadata["access_token"].(string)
-		failureKey := antigravityTokenFailureKey(key, strings.TrimSpace(token))
+		failureKey := antigravityTokenFailureKey(key, antigravityProbeAccessToken(auth))
 		antigravityCapabilityMu.RLock()
 		retry := antigravityFailureNextRetryLocked(key, failureKey)
 		expiry := antigravityCapabilityCache[key].expiresAt

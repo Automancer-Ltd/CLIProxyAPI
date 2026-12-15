@@ -539,10 +539,9 @@ func (s *Service) antigravityAccountProbeCurrent(probe *antigravityAccountProbe)
 			return false
 		}
 	}
-	token, _ := current.Metadata["access_token"].(string)
 	return !shouldSkipAntigravityModelProbe(current, antigravityNowFunc()) &&
 		antigravityAuthModelSettingsEqual(current, probe.auth) &&
-		s.antigravityCapabilityKey(current) == probe.routeKey && strings.TrimSpace(token) == probe.token
+		s.antigravityCapabilityKey(current) == probe.routeKey && antigravityProbeAccessToken(current) == probe.token
 }
 
 // Run after the manager/config mutation. New probes check current state while
