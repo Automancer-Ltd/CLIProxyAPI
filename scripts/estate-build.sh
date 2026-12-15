@@ -83,6 +83,26 @@ stage=$(mktemp -d "${out%/}/.estate-build.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 "$gobin" build -ldflags "$ldflags" -o "$stage/cliproxyapi-darwin-arm64" ./cmd/server
 GOOS=linux GOARCH=amd64 CGO_ENABLED=0 "$gobin" build -ldflags "$ldflags" -o "$stage/cliproxyapi-linux-amd64" ./cmd/server
+# One publisher per output folder: an overlapping build waits, so its pair cannot interleave with ours.
+# A lock left by a dead process is taken over.
+lock=$out/.estate-build.lock
+waited=0
+until mkdir "$lock" 2>/dev/null; do
+	holder=$(cat "$lock/pid" 2>/dev/null || true)
+	if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
+		rm -rf "${lock:?}"
+		continue
+	fi
+	if [ "$waited" -ge 600 ]; then
+		echo "estate-build: $out is still being published by process ${holder:-unknown} after 10 minutes" >&2
+		exit 6
+	fi
+	sleep 1
+	waited=$((waited + 1))
+done
+echo $$ >"$lock/pid"
+trap 'rm -rf "$stage" "$lock"' EXIT
+
 # Publish the pair together: keep the previous pair, and put it back if either move fails.
 mkdir "$stage/prev"
 for f in cliproxyapi-darwin-arm64 cliproxyapi-linux-amd64; do

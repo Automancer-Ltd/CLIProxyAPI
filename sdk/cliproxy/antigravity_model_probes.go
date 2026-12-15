@@ -364,13 +364,8 @@ func (s *Service) queueAntigravityModelRefresh(ctx context.Context, auth *coreau
 		ctx: ctx, auth: auth.Clone(), provider: provider,
 		registryEpoch: GlobalModelRegistry().ClientRegistrationEpoch(auth.ID),
 	}
-	token, _ := request.auth.Metadata["access_token"].(string)
-	if strings.TrimSpace(token) == "" {
-		// Legacy records spell it accessToken; the readiness check accepts both.
-		token, _ = request.auth.Metadata["accessToken"].(string)
-	}
 	probe := &antigravityAccountProbe{
-		auth: request.auth, routeKey: s.antigravityCapabilityKey(request.auth), token: strings.TrimSpace(token),
+		auth: request.auth, routeKey: s.antigravityCapabilityKey(request.auth), token: antigravityProbeToken(request.auth),
 	}
 	s.antigravityProbeMu.Lock()
 	// Late stale callers must not replace the latest queued auth snapshot.
@@ -543,10 +538,23 @@ func (s *Service) antigravityAccountProbeCurrent(probe *antigravityAccountProbe)
 			return false
 		}
 	}
-	token, _ := current.Metadata["access_token"].(string)
 	return !shouldSkipAntigravityModelProbe(current, antigravityNowFunc()) &&
 		antigravityAuthModelSettingsEqual(current, probe.auth) &&
-		s.antigravityCapabilityKey(current) == probe.routeKey && strings.TrimSpace(token) == probe.token
+		s.antigravityCapabilityKey(current) == probe.routeKey && antigravityProbeToken(current) == probe.token
+}
+
+// antigravityProbeToken is the stored OAuth access token a probe binds to. Admission and the freshness
+// check must read it the same way, and accept the legacy accessToken spelling the readiness check accepts
+// (reviews of PR #104, 15 Dec 2026).
+func antigravityProbeToken(auth *coreauth.Auth) string {
+	if auth == nil {
+		return ""
+	}
+	token, _ := auth.Metadata["access_token"].(string)
+	if strings.TrimSpace(token) == "" {
+		token, _ = auth.Metadata["accessToken"].(string)
+	}
+	return strings.TrimSpace(token)
 }
 
 // Run after the manager/config mutation. New probes check current state while
