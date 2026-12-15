@@ -16,8 +16,9 @@ root=$(git rev-parse --show-toplevel)
 cd "$root"
 out=${1:-dist}
 cache=${ESTATE_BUILD_CACHE:-${TMPDIR:-/tmp}/estate-build}
-# Go needs an absolute GOPATH, so resolve a relative cache against the repository root.
+# Go needs an absolute GOPATH, and the clean-up runs after a cd, so resolve both against the repository root.
 case $cache in /*) ;; *) cache=$root/$cache ;; esac
+case $out in /*) ;; *) out=$root/$out ;; esac
 
 if [ -n "$(git status --porcelain)" ]; then
 	echo "estate-build: refusing a dirty tree; commit or stash first" >&2
