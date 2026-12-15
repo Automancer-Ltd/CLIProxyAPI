@@ -365,6 +365,10 @@ func (s *Service) queueAntigravityModelRefresh(ctx context.Context, auth *coreau
 		registryEpoch: GlobalModelRegistry().ClientRegistrationEpoch(auth.ID),
 	}
 	token, _ := request.auth.Metadata["access_token"].(string)
+	if strings.TrimSpace(token) == "" {
+		// Legacy records spell it accessToken; the readiness check accepts both.
+		token, _ = request.auth.Metadata["accessToken"].(string)
+	}
 	probe := &antigravityAccountProbe{
 		auth: request.auth, routeKey: s.antigravityCapabilityKey(request.auth), token: strings.TrimSpace(token),
 	}

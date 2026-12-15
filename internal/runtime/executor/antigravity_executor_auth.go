@@ -1170,7 +1170,8 @@ func (e *AntigravityExecutor) forceRefreshAntigravityTokenOn401(ctx context.Cont
 	expectedAccessTokenSHA256 := strings.TrimSpace(cliproxyauth.AccessTokenSHA256(auth))
 	var reusedAuth *cliproxyauth.Auth
 	updated, errRefresh := cliproxyauth.RefreshExecutionAuth(cliproxyauth.WithRejectedAccessToken(ctx, rejectedToken), auth, func(callCtx context.Context, latest *cliproxyauth.Auth) (*cliproxyauth.Auth, error) {
-		latestToken := strings.TrimSpace(metaStringValue(latest.Metadata, "access_token"))
+		// Legacy token aliases count here too, as in the readiness check (re-review of PR #104).
+		latestToken := strings.TrimSpace(cliproxyauth.AntigravityAccessToken(latest))
 		if latestToken != "" && rejectedToken != "" && subtle.ConstantTimeCompare([]byte(latestToken), []byte(rejectedToken)) != 1 && !antigravityNeedsAccessTokenRefresh(latest, e.cfg) {
 			if e.cfg != nil && e.cfg.Home.Enabled {
 				if errContinuity := verifyAntigravityHomeRefreshContinuity(expectedGrant, expectedAccessTokenSHA256, latest); errContinuity != nil {
@@ -1189,7 +1190,7 @@ func (e *AntigravityExecutor) forceRefreshAntigravityTokenOn401(ctx context.Cont
 				return nil, errContinuity
 			}
 			cliproxyauth.RecordAntigravityOAuthRefresh(latest, refreshed)
-			if strings.TrimSpace(metaStringValue(refreshed.Metadata, "access_token")) == "" {
+			if strings.TrimSpace(cliproxyauth.AntigravityAccessToken(refreshed)) == "" {
 				return nil, statusErr{code: http.StatusUnauthorized, msg: "missing access token", credentialScoped: true}
 			}
 			// Return refreshed Auth even if access_token is unchanged so any
@@ -1200,7 +1201,7 @@ func (e *AntigravityExecutor) forceRefreshAntigravityTokenOn401(ctx context.Cont
 		if errToken != nil {
 			return nil, errToken
 		}
-		if strings.TrimSpace(metaStringValue(refreshed.Metadata, "access_token")) == "" {
+		if strings.TrimSpace(cliproxyauth.AntigravityAccessToken(refreshed)) == "" {
 			return nil, statusErr{code: http.StatusUnauthorized, msg: "missing access token", credentialScoped: true}
 		}
 		// Commit any rotated refresh_token before checking access_token equality.
@@ -1220,7 +1221,7 @@ func (e *AntigravityExecutor) forceRefreshAntigravityTokenOn401(ctx context.Cont
 			return "", nil, errContinuity
 		}
 	}
-	newToken := strings.TrimSpace(metaStringValue(updated.Metadata, "access_token"))
+	newToken := strings.TrimSpace(cliproxyauth.AntigravityAccessToken(updated))
 	if newToken == "" {
 		return "", nil, statusErr{code: http.StatusUnauthorized, msg: "missing access token", credentialScoped: true}
 	}

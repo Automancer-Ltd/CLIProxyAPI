@@ -39,6 +39,25 @@ func RunHubRefresh(ctx context.Context, a *Auth, refresh func(context.Context, *
 	return out, true, err
 }
 
+// ErrHubRefreshOutsideAuthority refuses a grant exchange for an authority-held login that did not
+// come through the authority's own permitted refresh callback.
+var ErrHubRefreshOutsideAuthority = errors.New("hub authority: this login refreshes only through the hub authority")
+
+// HubRefreshAllowed lets a public refresh helper exchange a grant: always for an ordinary login, and
+// for an authority-held login only inside the callback RunHubRefresh permits (one-use grants must not
+// rotate behind the authority's durable intent).
+func HubRefreshAllowed(ctx context.Context, a *Auth) error {
+	if a == nil || a.HubAuthority == nil {
+		return nil
+	}
+	if ctx != nil {
+		if p, ok := ctx.Value(hubRefreshKey{}).(hubRefreshPermission); ok && p.id == a.HubAccountID && p.generation == a.HubGeneration {
+			return nil
+		}
+	}
+	return ErrHubRefreshOutsideAuthority
+}
+
 func (m *Manager) hubAuthority() HubAuthority {
 	m.mu.RLock()
 	defer m.mu.RUnlock()

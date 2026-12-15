@@ -83,7 +83,27 @@ stage=$(mktemp -d "${out%/}/.estate-build.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 "$gobin" build -ldflags "$ldflags" -o "$stage/cliproxyapi-darwin-arm64" ./cmd/server
 GOOS=linux GOARCH=amd64 CGO_ENABLED=0 "$gobin" build -ldflags "$ldflags" -o "$stage/cliproxyapi-linux-amd64" ./cmd/server
-mv -f "$stage/cliproxyapi-darwin-arm64" "$stage/cliproxyapi-linux-amd64" "$out/"
+# Publish the pair together: keep the previous pair, and put it back if either move fails.
+mkdir "$stage/prev"
+for f in cliproxyapi-darwin-arm64 cliproxyapi-linux-amd64; do
+	if [ -e "$out/$f" ]; then cp -p "$out/$f" "$stage/prev/$f"; fi
+done
+if ! { mv -f "$stage/cliproxyapi-darwin-arm64" "$out/" && mv -f "$stage/cliproxyapi-linux-amd64" "$out/"; }; then
+	restored=1
+	for f in cliproxyapi-darwin-arm64 cliproxyapi-linux-amd64; do
+		if [ -e "$stage/prev/$f" ]; then
+			cmp -s "$stage/prev/$f" "$out/$f" || cp -p "$stage/prev/$f" "$out/$f" || restored=0
+		else
+			rm -f "$out/$f" || restored=0
+		fi
+	done
+	if [ "$restored" = 1 ]; then
+		echo "estate-build: could not publish both candidates to $out; the previous pair is back" >&2
+	else
+		echo "estate-build: could not publish both candidates to $out, nor restore the previous pair; do not release from it" >&2
+	fi
+	exit 5
+fi
 
 echo "revision $revision"
 cd "$out"

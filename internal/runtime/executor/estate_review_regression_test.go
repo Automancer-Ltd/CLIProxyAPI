@@ -43,3 +43,17 @@ func TestEstateCodexForcedRefreshOfRejectedGrantWithoutExpiry(t *testing.T) {
 		t.Fatalf("forced refresh of a rejected grant returned credential=%v error=%v; want sign-in required", got != nil, err)
 	}
 }
+
+func TestEstateAntigravity401RecoveryUsesLegacyAccessTokenAlias(t *testing.T) {
+	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", estateReviewTransport(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header),
+			Body: io.NopCloser(strings.NewReader(`{"access_token":"fixture-new-access","expires_in":3600}`))}, nil
+	}))
+	a := &cliproxyauth.Auth{Provider: "antigravity", Metadata: map[string]any{
+		"accessToken": "fixture-current-access", "expired": time.Now().Add(time.Hour).Format(time.RFC3339),
+	}}
+	token, _, err := NewAntigravityExecutor(&config.Config{}).forceRefreshAntigravityTokenOn401(ctx, a, false, "fixture-previous-access")
+	if err != nil || token != "fixture-current-access" {
+		t.Fatalf("401 recovery with a newer legacy accessToken = %q, %v; want the stored token reused", token, err)
+	}
+}

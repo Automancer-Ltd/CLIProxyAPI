@@ -19,6 +19,9 @@ var metaRefreshGroup singleflight.Group
 
 // RefreshMeta mints an execution key and updates the associated subscription fields.
 func RefreshMeta(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth, dcaToken string, client *http.Client) (*cliproxyauth.Auth, error) {
+	if err := cliproxyauth.HubRefreshAllowed(ctx, auth); err != nil {
+		return nil, err
+	}
 	mint := func() (any, error) {
 		authSvc := metaauth.NewMetaAuthWithProxyURL(cfg, auth.ProxyURL)
 		if client != nil {

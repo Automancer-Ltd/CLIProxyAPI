@@ -26,6 +26,10 @@ type AntigravitySignatureGrant struct {
 func (a *Auth) AntigravitySignatureGrant(homeScope string) AntigravitySignatureGrant {
 	refresh := authMetadataString(a, "refresh_token")
 	access := authMetadataString(a, "access_token")
+	if access == "" {
+		// Legacy records spell it accessToken; the readiness check accepts both.
+		access = authMetadataString(a, "accessToken")
+	}
 	if refresh == "" && access == "" {
 		return AntigravitySignatureGrant{}
 	}

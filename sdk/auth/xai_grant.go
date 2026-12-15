@@ -15,6 +15,9 @@ import (
 
 // RefreshXAI rotates an xAI grant using its discovered token endpoint.
 func RefreshXAI(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth, client *http.Client) (*cliproxyauth.Auth, error) {
+	if err := cliproxyauth.HubRefreshAllowed(ctx, auth); err != nil {
+		return nil, err
+	}
 	refreshToken := grantString(auth.Metadata, "refresh_token")
 	if refreshToken == "" {
 		return auth, nil

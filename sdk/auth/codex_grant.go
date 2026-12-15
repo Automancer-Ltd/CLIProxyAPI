@@ -31,12 +31,24 @@ func NewCodexGrantClient(cfg *config.Config, proxy string, client *http.Client) 
 	return svc
 }
 
+var errHubLegacyCodexClaim = errors.New("codex refresh: a legacy refresh claim must be resolved before the hub authority refreshes this login")
+
 // RefreshCodexOuter rotates one outer grant and applies the same metadata and storage patch in both hosts.
 func RefreshCodexOuter(ctx context.Context, svc *codexauth.CodexAuth, auth *cliproxyauth.Auth, refreshToken string) (bool, error) {
+	if err := cliproxyauth.HubRefreshAllowed(ctx, auth); err != nil {
+		return false, err
+	}
 	if strings.TrimSpace(refreshToken) == "" {
 		return false, nil
 	}
-	if err := svc.PreserveLegacyClaim(ctx, auth.Metadata); err != nil {
+	if auth.HubAuthority != nil {
+		// The hub coordinator records and quarantines its own attempts. A legacy journal claim is an
+		// outcome it cannot see, so refuse that login until the claim is resolved instead of
+		// dispatching around it (review of PR #104, 15 Dec 2026).
+		if codexauth.LegacyOuterGrantClaim(auth.Metadata) != "" {
+			return false, errHubLegacyCodexClaim
+		}
+	} else if err := svc.PreserveLegacyClaim(ctx, auth.Metadata); err != nil {
 		return false, err
 	}
 	var td *codexauth.CodexTokenData
@@ -144,6 +156,9 @@ var ErrCodexRefreshPending = errors.New("codex: previous credential refresh is p
 // the patch whenever acquired is true, even if the active partition failed.
 // Custom stores must call Auth.CommitCodexRefresh after the authoritative write.
 func RefreshCodexGrants(ctx context.Context, svc *codexauth.CodexAuth, a *cliproxyauth.Auth, now time.Time) (bool, error) {
+	if err := cliproxyauth.HubRefreshAllowed(ctx, a); err != nil {
+		return false, err
+	}
 	if a == nil {
 		return false, nil
 	}
