@@ -364,9 +364,8 @@ func (s *Service) queueAntigravityModelRefresh(ctx context.Context, auth *coreau
 		ctx: ctx, auth: auth.Clone(), provider: provider,
 		registryEpoch: GlobalModelRegistry().ClientRegistrationEpoch(auth.ID),
 	}
-	token, _ := request.auth.Metadata["access_token"].(string)
 	probe := &antigravityAccountProbe{
-		auth: request.auth, routeKey: s.antigravityCapabilityKey(request.auth), token: strings.TrimSpace(token),
+		auth: request.auth, routeKey: s.antigravityCapabilityKey(request.auth), token: antigravityProbeToken(request.auth),
 	}
 	s.antigravityProbeMu.Lock()
 	// Late stale callers must not replace the latest queued auth snapshot.
@@ -539,10 +538,16 @@ func (s *Service) antigravityAccountProbeCurrent(probe *antigravityAccountProbe)
 			return false
 		}
 	}
-	token, _ := current.Metadata["access_token"].(string)
 	return !shouldSkipAntigravityModelProbe(current, antigravityNowFunc()) &&
 		antigravityAuthModelSettingsEqual(current, probe.auth) &&
-		s.antigravityCapabilityKey(current) == probe.routeKey && strings.TrimSpace(token) == probe.token
+		s.antigravityCapabilityKey(current) == probe.routeKey && antigravityProbeToken(current) == probe.token
+}
+
+// antigravityProbeToken is the credential a probe binds to: the same reader the catalog request uses
+// (coreauth.AntigravityAccessToken: access_token, the legacy accessToken spelling, or an API-key login's key),
+// so admission, the freshness check and the request agree (reviews of PR #104, 15 Dec 2026).
+func antigravityProbeToken(auth *coreauth.Auth) string {
+	return strings.TrimSpace(coreauth.AntigravityAccessToken(auth))
 }
 
 // Run after the manager/config mutation. New probes check current state while

@@ -551,7 +551,7 @@ func TestNewLifetimePreservesClusterFailoverState(t *testing.T) {
 }
 
 func TestEnsureClientsWaitsForPreviousTargetClose(t *testing.T) {
-	client := New(config.HomeConfig{Enabled: true, Host: "next.example.com", Port: 8327})
+	client := New(config.HomeConfig{Enabled: true, Host: "127.0.0.1", Port: 8327})
 	closing := make(chan struct{})
 	client.closing = closing
 	done := make(chan error, 1)
@@ -570,7 +570,8 @@ func TestEnsureClientsWaitsForPreviousTargetClose(t *testing.T) {
 		if errEnsure != nil {
 			t.Fatal(errEnsure)
 		}
-	case <-time.After(time.Second):
+	// A loaded full-suite run missed a 1 s window (15 Dec 2026); this bounds a hang, not latency.
+	case <-time.After(10 * time.Second):
 		t.Fatal("ensureClients() did not continue after previous target closed")
 	}
 	client.Close()

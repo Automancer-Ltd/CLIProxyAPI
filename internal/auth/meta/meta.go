@@ -566,3 +566,6 @@ func CredentialFileName(email, sub string) string {
 	}
 	return "meta-oauth.json"
 }
+
+// SetHTTPClient supplies a host-owned credential acquisition client.
+func (a *MetaAuth) SetHTTPClient(client *http.Client) { a.httpClient = client }
