@@ -17,7 +17,13 @@ history. Upstream's own pull requests still target `dev`.
 
 Resolve conflicts without dropping consume-first routing, pins, holds, the paid-credits guard,
 `/v8/management/credentials/usage`, or `/hub`. [estate-patches.md](estate-patches.md) lists every patch the fork
-carries and why; at each sync, drop the ones upstream now covers and update that list. Run `go test ./...` with the toolchain in `go.mod`
+carries and why; at each sync, drop the ones upstream now covers and update that list. Keep it current: on
+15 Dec 2026 upstream moved every grant refresh into `sdk/auth`, and the hub-authority rules had to follow them there
+(the list says where each lives now). Two checks catch what a merge hides: every provider HTTP client builder in
+`internal/runtime/executor/helps` must wrap its transport in `GuardHubTransport` (upstream's new Meta client did
+not), and `TestEstateDevinCatalog` fails when upstream adds Devin models, which `devin models list` prices before
+they go in. Enable `git config rerere.enabled true` before resolving, so a restarted merge replays your
+resolutions. Run `go test ./...` with the toolchain in `go.mod`
 on a fleet build host, and compile `./cmd/server`. Authentication changes take the independent
 review route in the lane brief before merge.
 
@@ -26,17 +32,18 @@ keep their committed line endings. Boat shells can inherit `CAP_DAC_READ_SEARCH`
 permission-denial fixtures even for a non-root user. Run the tests with that capability dropped:
 `setpriv --inh-caps=-dac_read_search --ambient-caps=-dac_read_search go test ./...`.
 
-Build the deployed artifact from the verified commit, with its revision embedded. m6 has no Go
-toolchain: download the `go.mod` version's `darwin-arm64` archive from go.dev into the lane's scratch
-folder, check its sha256 against `https://go.dev/dl/?mode=json&include=all`, and build with
-`GOTOOLCHAIN=local` and `GOPATH`/`GOCACHE` under the same scratch folder (about 30 seconds on m6):
+Build the deployed artifacts from the verified commit (the merged `main` commit, so the served revision matches
+`main`) with one command. It refuses a dirty tree or a commit without the Codex refresh journal, downloads the
+`go.mod` toolchain when the host has none (m6 has none), checks it against go.dev's published SHA256, and prints
+both candidates' SHA256 lines:
 
 ```bash
-revision=$(git rev-parse HEAD)
-GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build \
-  -ldflags "-X main.Version=estate-${revision:0:8} -X main.Commit=$revision -X main.BuildDate=$(date -u +%FT%TZ)" \
-  -o cliproxyapi-darwin-arm64 ./cmd/server
+scripts/estate-build.sh dist      # prints "candidates dist/<commit>-<time>-<pid>": cliproxyapi-darwin-arm64 (m6),
+                                  # cliproxyapi-linux-amd64 (standbys) and SHA256SUMS; each run gets its own folder
 ```
+
+The toolchain stays in `ESTATE_BUILD_CACHE` (default `$TMPDIR/estate-build`); run the tests with it as
+`"$ESTATE_BUILD_CACHE/go<version>/go/bin/go" test ./...`, with `GOTOOLCHAIN=local`.
 
 Before replacing the executable, record a baseline with estate-watch
 `deploy.start({product: "estate-hub", host: "m6", commit: "<full sha>"})` and keep the returned run
@@ -53,8 +60,7 @@ primary-only swap is refused by `hub-apply.py` for that reason. The kit is insta
 `~/.local/share/hub-release` on all three hosts (19 Nov 2026, t20576); the auto-bee and auto-vps standby controllers
 are the journal-aware ones.
 
-1. Build both candidates from one commit (the two commands above, plus `GOOS=linux GOARCH=amd64 CGO_ENABLED=0`
-   for the Linux one, same `-ldflags`). The commit must contain `internal/auth/codex/refresh_journal_file.go`.
+1. Build both candidates from one commit with `scripts/estate-build.sh` (above).
 2. Stage each at `~/.local/state/hub-release/candidate` on its host and take SHA256 from the local build bytes.
 3. Fill the manifest and run `scripts/hub-release.py start` as that document's "Stage and start" says. While
    the transaction holds its release fence, `hub-apply.py` answers `busy` instead of starting a config reload, so

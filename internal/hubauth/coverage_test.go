@@ -83,7 +83,9 @@ func TestStaticRoutesRetainRequestsWithoutRefreshIntents(t *testing.T) {
 		if a.Label != "local" && req.Header.Get("Authorization") != "Bearer fixture-secret-key" {
 			t.Fatal("static key behavior lost")
 		}
-		if _, err := m.ForceRefreshAuth(ctx, a.ID); err != nil {
+		// Upstream refuses a forced refresh of a file or config API-key route (4481f7901) and
+		// skips the rest; either way it must not create a refresh intent (the count below).
+		if _, err := m.ForceRefreshAuth(ctx, a.ID); err != nil && err.Error() != "auth does not support token refresh" {
 			t.Fatal(err)
 		}
 	}

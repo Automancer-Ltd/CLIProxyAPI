@@ -202,11 +202,11 @@ func (e *CodexExecutor) refreshLocked(ctx context.Context, auth *cliproxyauth.Au
 	}
 
 	now := time.Now()
-	_, _, initNeedOuter := cliproxyauth.CodexOuterNeedsRefresh(auth, now)
-	_, _, initNeedSIWC := cliproxyauth.CodexSIWCNeedsRefresh(auth, now)
-	explicitUnscheduled := !initNeedOuter && !initNeedSIWC
+	initial := cliproxyauth.CodexGrantRefreshPlan(auth, now, cliproxyauth.CodexGrantRefreshOptions{ManagedByHome: homeEnabled})
+	explicitUnscheduled := !initial.Outer && !initial.SIWC && !initial.RejectedOuter && !initial.RejectedSIWC
 
 	diskRotatedOuter := false
+	pluginOverrodeDiskAPIKey := codexPluginOverrodeDiskAPIKey(auth)
 	diskRotatedSIWC := false
 	var diskBaseline map[string]any
 	if diskPath != "" {
@@ -217,6 +217,9 @@ func (e *CodexExecutor) refreshLocked(ctx context.Context, auth *cliproxyauth.Au
 		var diskMap map[string]any
 		if errUnmarshal := json.Unmarshal(existingBytes, &diskMap); errUnmarshal != nil || len(diskMap) == 0 {
 			return nil, fmt.Errorf("codex executor: invalid credential JSON in %s: %w", diskPath, errUnmarshal)
+		}
+		if !pluginOverrodeDiskAPIKey && codexauth.IsAPIKeyOnlyMetadata(diskMap) {
+			return nil, fmt.Errorf("codex executor: credential %s is configured as api_key auth", diskPath)
 		}
 		diskBaseline = cloneSIWCMap(diskMap)
 		if siwcSub, okSub := diskMap["siwc"].(map[string]any); okSub {
@@ -255,7 +258,7 @@ func (e *CodexExecutor) refreshLocked(ctx context.Context, auth *cliproxyauth.Au
 
 	var outerRefreshToken string
 	var existingSIWC map[string]any
-	var siwcRefreshToken, siwcClientID, siwcDeviceID string
+	var siwcRefreshToken string
 	var preservedUseSIWC any
 	hasPreservedUseSIWC := false
 
@@ -271,79 +274,41 @@ func (e *CodexExecutor) refreshLocked(ctx context.Context, auth *cliproxyauth.Au
 		if v, okStr := existingSIWC["refresh_token"].(string); okStr {
 			siwcRefreshToken = strings.TrimSpace(v)
 		}
-		if v, okStr := existingSIWC["client_id"].(string); okStr {
-			siwcClientID = strings.TrimSpace(v)
-		}
-		if v, okStr := existingSIWC["device_id"].(string); okStr {
-			siwcDeviceID = strings.TrimSpace(v)
-		}
 	}
 
-	_, hasOuter, needOuter := cliproxyauth.CodexOuterNeedsRefresh(auth, now)
-	if outerRefreshToken == "" && !homeEnabled {
-		hasOuter = false
-		needOuter = false
-	} else if homeEnabled && !hasOuter {
-		hasOuter = true
-		if outerExp, okExp := auth.OuterExpirationTime(); okExp && !outerExp.IsZero() && !outerExp.After(now.Add(cliproxyauth.CodexOuterRefreshLead)) {
-			needOuter = true
-		}
+	plan := cliproxyauth.CodexGrantRefreshPlan(auth, now, cliproxyauth.CodexGrantRefreshOptions{
+		ManagedByHome: homeEnabled, Force: cliproxyauth.IsForceRefreshContext(ctx), Explicit: explicitUnscheduled,
+		RotatedOuter: diskRotatedOuter, RotatedSIWC: diskRotatedSIWC,
+	})
+	// A legacy refreshToken can make the scheduler request a check, but local
+	// acquisition only uses refresh_token from the authoritative post-lock read.
+	if !homeEnabled && outerRefreshToken == "" {
+		plan.Outer, plan.RejectedOuter = false, false
 	}
-	_, hasSIWC, needSIWC := cliproxyauth.CodexSIWCNeedsRefresh(auth, now)
-	if siwcRefreshToken == "" || siwcClientID == "" {
-		hasSIWC = false
-		needSIWC = false
-	}
-
-	forceRefresh := cliproxyauth.IsForceRefreshContext(ctx)
-	if forceRefresh {
-		needOuter = hasOuter
-		needSIWC = hasSIWC
-	} else if explicitUnscheduled {
-		if !diskRotatedOuter {
-			needOuter = hasOuter
-		}
-		if !diskRotatedSIWC {
-			needSIWC = hasSIWC
-		}
-	}
-	// Explicit refresh requests must also respect the server's renewal window.
-	if earliest, okEarliest := auth.SIWCEarliestRefreshTime(); okEarliest && now.Before(earliest) {
-		needSIWC = false
-	}
-	rejectedOuter := !diskRotatedOuter && auth.RejectedRefreshToken != "" && outerRefreshToken == strings.TrimSpace(auth.RejectedRefreshToken)
-	suppressedRejectedOuter := rejectedOuter && needOuter
-	if rejectedOuter {
-		needOuter = false
-	}
-	rejectedSIWC := !diskRotatedSIWC && auth.RejectedSIWCRefreshToken != "" && siwcRefreshToken == strings.TrimSpace(auth.RejectedSIWCRefreshToken)
-	suppressedRejectedSIWC := rejectedSIWC && needSIWC
-	if rejectedSIWC {
-		needSIWC = false
-	}
+	needOuter, needSIWC := plan.Outer, plan.SIWC
+	forwardSIWC := homeEnabled && needSIWC && siwcRefreshToken == ""
 
 	if !needOuter && !needSIWC {
-		// A forced refresh that finds only an already-rejected grant must not report
-		// success with the stale token: say the credential needs a new sign-in.
-		if forceRefresh && (rejectedOuter || rejectedSIWC) {
+		// The planner marks a rejected grant only when it would otherwise refresh it; a forced
+		// refresh of a rejected grant with no known expiry must still not report the stale token.
+		if cliproxyauth.IsForceRefreshContext(ctx) && codexOnlyRejectedGrants(auth, outerRefreshToken, siwcRefreshToken, diskRotatedOuter, diskRotatedSIWC) {
 			return nil, statusErr{code: http.StatusUnauthorized, msg: "codex executor: the refresh token was already rejected; sign in again"}
 		}
-		if diskRotatedOuter || diskRotatedSIWC {
-			patch := codexauth.NewCredentialRefreshPatchWithDiskBaseline(beforeRefresh.Metadata, diskBaseline, auth.Metadata, diskRotatedOuter, diskRotatedSIWC)
-			patch.SetUpstreamRefreshed(false)
-			auth.CodexRefreshPatch = patch
-			if storage, ok := auth.Storage.(*codexauth.CodexTokenStorage); ok && storage != nil {
-				clonedStorage := *storage
-				clonedStorage.RefreshPatch = patch
-				auth.Storage = &clonedStorage
-			}
-			return auth, nil
-		}
-		if suppressedRejectedOuter || suppressedRejectedSIWC {
+		if !diskRotatedOuter && !diskRotatedSIWC && (plan.RejectedOuter || plan.RejectedSIWC) {
 			if auth.RefreshError != nil {
 				return nil, auth.RefreshError
 			}
 			return nil, statusErr{code: http.StatusUnauthorized, msg: "codex executor: refresh token is invalid; sign-in required"}
+		}
+		// A skipped refresh must not verify renewal or clear access-token rejection.
+		patch := codexauth.NewCredentialRefreshPatchWithDiskBaseline(beforeRefresh.Metadata, diskBaseline, auth.Metadata, diskRotatedOuter, diskRotatedSIWC)
+		patch.SetUpstreamRefreshed(false)
+		patch.SetAllowDiskAPIKeyMetadata(pluginOverrodeDiskAPIKey)
+		auth.CodexRefreshPatch = patch
+		if storage, ok := auth.Storage.(*codexauth.CodexTokenStorage); ok && storage != nil {
+			clonedStorage := *storage
+			clonedStorage.RefreshPatch = patch
+			auth.Storage = &clonedStorage
 		}
 		return auth, nil
 	}
@@ -365,13 +330,13 @@ func (e *CodexExecutor) refreshLocked(ctx context.Context, auth *cliproxyauth.Au
 	var siwcErr error
 
 	// Execute refreshes sequentially so outer and SIWC never race on the same credential state.
-	if needOuter {
+	if needOuter || forwardSIWC {
 		if homeEnabled {
 			if refreshed, handled, errHome := helps.RefreshAuthViaHome(ctx, cfg, auth); handled {
 				if errHome != nil {
 					outerErr = errHome
 				} else if refreshed != nil {
-					outerRefreshed = true
+					outerRefreshed = needOuter
 					if refreshed.ID != "" {
 						auth.ID = refreshed.ID
 					}
@@ -387,7 +352,7 @@ func (e *CodexExecutor) refreshLocked(ctx context.Context, auth *cliproxyauth.Au
 							auth.Metadata[k] = val
 						}
 						if homeSIWC, okSIWC := refreshed.Metadata["siwc"].(map[string]any); okSIWC && len(homeSIWC) > 0 {
-							if codexSIWCAccessToken(refreshed) != "" && codexSIWCAccessToken(refreshed) != codexSIWCAccessToken(beforeRefresh) {
+							if codexSIWCAccessToken(refreshed) != "" && (forwardSIWC || codexSIWCAccessToken(refreshed) != codexSIWCAccessToken(beforeRefresh)) {
 								existingSIWC = cloneSIWCMap(homeSIWC)
 								siwcRefreshed = true
 								needSIWC = false
@@ -407,72 +372,16 @@ func (e *CodexExecutor) refreshLocked(ctx context.Context, auth *cliproxyauth.Au
 				}
 			}
 		} else {
-			var td *codexauth.CodexTokenData
-			var errOuter error
-			if auth.HubAuthority != nil {
-				td, errOuter = svc.RefreshTokensOnce(ctx, outerRefreshToken)
-			} else {
-				td, errOuter = svc.RefreshTokensWithRetry(ctx, outerRefreshToken, 3)
-			}
-			if errOuter != nil {
-				outerErr = errOuter
-			} else if td != nil {
-				outerRefreshed = true
-				auth.Metadata["id_token"] = td.IDToken
-				auth.Metadata["access_token"] = td.AccessToken
-				if td.RefreshToken != "" {
-					auth.Metadata["refresh_token"] = td.RefreshToken
-				}
-				if td.AccountID != "" {
-					auth.Metadata["account_id"] = td.AccountID
-				}
-				auth.Metadata["email"] = td.Email
-				auth.Metadata["expired"] = td.Expire
-				auth.Metadata["type"] = "codex"
-				auth.Metadata["last_refresh"] = time.Now().Format(time.RFC3339)
-
-				planType := strings.TrimSpace(td.PlanType)
-				if planType == "" && td.IDToken != "" {
-					if claims, errParse := codexauth.ParseJWTToken(td.IDToken); errParse == nil && claims != nil {
-						planType = claims.GetPlanType()
-					}
-				}
-				if planType == "" {
-					planType = codexauth.DefaultPlanType
-				}
-				auth.Metadata["plan_type"] = planType
-				clonedAttributes := make(map[string]string, len(auth.Attributes)+1)
-				for k, v := range auth.Attributes {
-					clonedAttributes[k] = v
-				}
-				clonedAttributes["plan_type"] = planType
-				auth.Attributes = clonedAttributes
-				if storage, ok := auth.Storage.(*codexauth.CodexTokenStorage); ok && storage != nil {
-					clonedStorage := *storage
-					svc.UpdateTokenStorage(&clonedStorage, td)
-					clonedStorage.PlanType = planType
-					auth.Storage = &clonedStorage
-				}
-			}
+			outerRefreshed, outerErr = sdkauth.RefreshCodexOuter(ctx, svc, auth, outerRefreshToken)
 		}
 	}
 
-	if needSIWC {
-		siwcTD, errSIWC := svc.RefreshSIWCTokensWithRetry(ctx, siwcRefreshToken, siwcClientID, siwcDeviceID, 3)
-		if errSIWC != nil {
-			siwcErr = errSIWC
-		} else if siwcTD != nil {
+	if needSIWC && !forwardSIWC {
+		updated, err := sdkauth.RefreshCodexSIWC(ctx, svc, existingSIWC)
+		siwcErr = err
+		if err == nil {
+			existingSIWC = updated
 			siwcRefreshed = true
-			mergedSIWC := cloneSIWCMap(existingSIWC)
-			if mergedSIWC == nil {
-				mergedSIWC = make(map[string]any)
-			}
-			delete(mergedSIWC, "expires_at")
-			delete(mergedSIWC, "earliest_refresh_at")
-			for k, v := range siwcTD.ToMap() {
-				mergedSIWC[k] = v
-			}
-			existingSIWC = mergedSIWC
 		}
 	}
 
@@ -512,6 +421,7 @@ func (e *CodexExecutor) refreshLocked(ctx context.Context, auth *cliproxyauth.Au
 	patch := codexauth.NewCredentialRefreshPatchWithDiskBaseline(beforeRefresh.Metadata, diskBaseline, auth.Metadata, outerRefreshed || diskRotatedOuter, siwcRefreshed || diskRotatedSIWC)
 	patch.SetUpstreamRefreshed(outerRefreshed || siwcRefreshed)
 	patch.SetPartitionErrors(outerErr, siwcErr)
+	patch.SetAllowDiskAPIKeyMetadata(pluginOverrodeDiskAPIKey)
 	auth.CodexRefreshPatch = patch
 	if storage, ok := auth.Storage.(*codexauth.CodexTokenStorage); ok && storage != nil {
 		clonedStorage := *storage
@@ -527,6 +437,9 @@ func (e *CodexExecutor) refreshLocked(ctx context.Context, auth *cliproxyauth.Au
 		if errUnmarshal := json.Unmarshal(latestBytes, &latestDisk); errUnmarshal != nil || len(latestDisk) == 0 {
 			return auth, fmt.Errorf("codex executor: invalid credential JSON in %s before write: %w", diskPath, errUnmarshal)
 		}
+		if !pluginOverrodeDiskAPIKey && codexauth.IsAPIKeyOnlyMetadata(latestDisk) {
+			return nil, fmt.Errorf("codex executor: credential %s switched to api_key auth during refresh", diskPath)
+		}
 		mergedDisk := patch.Apply(latestDisk)
 		if errWrite := codexauth.WriteJSONFileAtomic(diskPath, mergedDisk); errWrite != nil {
 			return auth, fmt.Errorf("codex executor: persist refreshed credentials to %s: %w", diskPath, errWrite)
@@ -537,6 +450,16 @@ func (e *CodexExecutor) refreshLocked(ctx context.Context, auth *cliproxyauth.Au
 		log.Debug("SIWC token renewal completed")
 	}
 	return auth, nil
+}
+
+func codexPluginOverrodeDiskAPIKey(auth *cliproxyauth.Auth) bool {
+	if auth == nil || auth.AuthKind() != cliproxyauth.AuthKindOAuth {
+		return false
+	}
+	if codexauth.IsAPIKeyOnlyMetadata(auth.Metadata) {
+		return true
+	}
+	return auth.Attributes != nil && strings.EqualFold(strings.TrimSpace(auth.Attributes["plugin_oauth_override"]), "true")
 }
 
 func codexCreds(a *cliproxyauth.Auth) (apiKey, baseURL string) {
@@ -577,6 +500,9 @@ func (e *CodexExecutor) resolveCodexConfig(auth *cliproxyauth.Auth) *config.Code
 
 func resolveCodexKeyConfig(cfg *config.Config, auth *cliproxyauth.Auth) *config.CodexKey {
 	if auth == nil || cfg == nil {
+		return nil
+	}
+	if !cliproxyauth.IsConfigAPIKeyAuth(auth) && auth.AuthSourceKind() != "" {
 		return nil
 	}
 	var attrKey, attrBase string
@@ -644,4 +570,11 @@ func (e *CodexExecutor) resolveCodexModelIsCompat(auth *cliproxyauth.Auth, req c
 		return true
 	}
 	return false
+}
+
+// codexOnlyRejectedGrants reports whether a present grant is the one the server already rejected.
+func codexOnlyRejectedGrants(auth *cliproxyauth.Auth, outer, siwc string, rotatedOuter, rotatedSIWC bool) bool {
+	rejectedOuter := !rotatedOuter && outer != "" && strings.TrimSpace(auth.RejectedRefreshToken) == outer
+	rejectedSIWC := !rotatedSIWC && siwc != "" && strings.TrimSpace(auth.RejectedSIWCRefreshToken) == siwc
+	return rejectedOuter || rejectedSIWC
 }
