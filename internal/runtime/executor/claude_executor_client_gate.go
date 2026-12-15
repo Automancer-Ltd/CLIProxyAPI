@@ -2,7 +2,6 @@ package executor
 
 import (
 	"context"
-	"net/http"
 
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
@@ -32,7 +31,7 @@ func (e *ClaudeExecutor) claudeCodeOnlyGate(ctx context.Context, auth *cliproxya
 		payload = opts.OriginalRequest
 	}
 	headers, detection := detectIncomingClaudeCodeRequest(ctx, opts.Headers, payload, countTokens, e.cfg)
-	if detection.Confirmed || detection.ConfirmedShape {
+	if helps.IsClaudeCodeClient(headers, detection) {
 		return nil
 	}
 	fields := log.Fields{
@@ -55,5 +54,5 @@ func (e *ClaudeExecutor) claudeCodeOnlyGate(ctx context.Context, auth *cliproxya
 		return nil
 	}
 	log.WithFields(fields).Warn("claude-code-only: refused a request that is not from Claude Code")
-	return cliproxyauth.NewRequestScopedError(claudeCodeOnlyMessage, http.StatusForbidden)
+	return cliproxyauth.NewClaudeCodeOnlyRefusal(claudeCodeOnlyMessage)
 }

@@ -2303,7 +2303,7 @@ func (m *Manager) markResult(ctx context.Context, result Result) bool {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if antigravityTargetRejected(result) {
+	if antigravityTargetRejected(result) || claudeCodeOnlyRefused(result) {
 		return false
 	}
 	routedModel := antigravityResultModel(ctx, result)
@@ -3283,7 +3283,7 @@ func (m *Manager) reportHomeResult(ctx context.Context, result Result, auth *Aut
 	if m == nil || result.AuthID == "" {
 		return
 	}
-	if antigravityTargetRejected(result) {
+	if antigravityTargetRejected(result) || claudeCodeOnlyRefused(result) {
 		return
 	}
 	if model := antigravityResultModel(ctx, result); model != "" {
@@ -3312,7 +3312,7 @@ func (m *Manager) recordAvailabilityNeutralResult(ctx context.Context, result Re
 		return
 	}
 
-	if antigravityTargetRejected(result) {
+	if antigravityTargetRejected(result) || claudeCodeOnlyRefused(result) {
 		return
 	}
 	if model := antigravityResultModel(ctx, result); model != "" {
@@ -4096,6 +4096,9 @@ func resultErrorFromError(err error) *Error {
 	}
 	if _, rejected := errors.AsType[antigravityTargetRejectedError](err); rejected {
 		return &Error{Code: antigravityTargetRejectedCode, Message: err.Error(), HTTPStatus: statusCodeFromError(err)}
+	}
+	if isClaudeCodeOnlyRefusal(err) {
+		return &Error{Code: claudeCodeOnlyRefusedCode, Message: err.Error(), HTTPStatus: http.StatusForbidden}
 	}
 	var sourceErr *Error
 	var resultErr *Error

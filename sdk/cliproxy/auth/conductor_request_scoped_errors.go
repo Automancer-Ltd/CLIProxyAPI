@@ -632,6 +632,9 @@ func matchRequestScopedErrorAction(auth *Auth, err error, cfg *internalconfig.Co
 	if _, rejected := errors.AsType[antigravityTargetRejectedError](err); rejected {
 		return "", false
 	}
+	if isClaudeCodeOnlyRefusal(err) {
+		return "", false
+	}
 	return MatchRequestScopedErrorRules(extractRequestScopedErrorRules(auth, cfg), err)
 }
 
