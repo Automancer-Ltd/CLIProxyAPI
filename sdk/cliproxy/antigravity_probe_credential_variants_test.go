@@ -22,6 +22,11 @@ func TestEstateAntigravityProbeCredentialVariantsReachHTTP(t *testing.T) {
 			a.Attributes[coreauth.AttributeAuthKind] = coreauth.AuthKindAPIKey
 			a.Attributes[coreauth.AttributeAPIKey] = "fixture-token"
 		}},
+		{"attribute_api_key_nil_metadata", func(a *coreauth.Auth) {
+			a.Metadata = nil
+			a.Attributes[coreauth.AttributeAuthKind] = coreauth.AuthKindAPIKey
+			a.Attributes[coreauth.AttributeAPIKey] = "fixture-token"
+		}},
 	}
 	for _, m := range mutations {
 		t.Run(m.name, func(t *testing.T) {
