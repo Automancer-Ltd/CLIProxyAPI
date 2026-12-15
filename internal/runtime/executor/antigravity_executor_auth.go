@@ -938,7 +938,8 @@ func (e *AntigravityExecutor) ensureAccessTokenWithOptions(ctx context.Context, 
 			}
 			return accessToken, nil, false, nil
 		}
-		accessToken := metaStringValue(auth.Metadata, "access_token")
+		// Legacy token aliases count, as in the readiness check (review of PR #104, 15 Dec 2026).
+		accessToken := cliproxyauth.AntigravityAccessToken(auth)
 		if discoverProject {
 			e.maybeRefreshAntigravityCreditsHint(ctx, auth, accessToken)
 		}
@@ -966,7 +967,7 @@ func (e *AntigravityExecutor) ensureAccessTokenWithOptions(ctx context.Context, 
 				return nil, errContinuity
 			}
 			cliproxyauth.RecordAntigravityOAuthRefresh(latest, refreshed)
-			token := metaStringValue(refreshed.Metadata, "access_token")
+			token := cliproxyauth.AntigravityAccessToken(refreshed)
 			if strings.TrimSpace(token) == "" {
 				return nil, statusErr{code: http.StatusUnauthorized, msg: "missing access token", credentialScoped: true}
 			}
@@ -987,7 +988,7 @@ func (e *AntigravityExecutor) ensureAccessTokenWithOptions(ctx context.Context, 
 		return "", nil, false, errRefresh
 	}
 	if updated == nil {
-		accessToken := metaStringValue(auth.Metadata, "access_token")
+		accessToken := cliproxyauth.AntigravityAccessToken(auth)
 		if discoverProject {
 			e.maybeRefreshAntigravityCreditsHint(ctx, auth, accessToken)
 		}
@@ -998,7 +999,7 @@ func (e *AntigravityExecutor) ensureAccessTokenWithOptions(ctx context.Context, 
 			return "", nil, false, errContinuity
 		}
 	}
-	token := metaStringValue(updated.Metadata, "access_token")
+	token := cliproxyauth.AntigravityAccessToken(updated)
 	if strings.TrimSpace(token) == "" {
 		return "", nil, false, statusErr{code: http.StatusUnauthorized, msg: "missing access token", credentialScoped: true}
 	}
@@ -1584,7 +1585,7 @@ func (e *AntigravityExecutor) fetchAntigravityProjectID(ctx context.Context, aut
 func (e *AntigravityExecutor) fetchAntigravityProjectIDWithTier(ctx context.Context, auth *cliproxyauth.Auth, accessToken string) (string, string, error) {
 	token := strings.TrimSpace(accessToken)
 	if token == "" {
-		token = metaStringValue(auth.Metadata, "access_token")
+		token = cliproxyauth.AntigravityAccessToken(auth)
 	}
 	if token == "" {
 		return "", "", nil

@@ -16,6 +16,8 @@ root=$(git rev-parse --show-toplevel)
 cd "$root"
 out=${1:-dist}
 cache=${ESTATE_BUILD_CACHE:-${TMPDIR:-/tmp}/estate-build}
+# Go needs an absolute GOPATH, so resolve a relative cache against the repository root.
+case $cache in /*) ;; *) cache=$root/$cache ;; esac
 
 if [ -n "$(git status --porcelain)" ]; then
 	echo "estate-build: refusing a dirty tree; commit or stash first" >&2
@@ -65,7 +67,7 @@ print(next(f["sha256"] for r in json.load(sys.stdin) for f in r["files"] if f["f
 		rm -rf "$cache/$want.tmp"
 		mkdir -p "$cache/$want.tmp"
 		tar -xzf "$cache/$archive" -C "$cache/$want.tmp"
-		rm -rf "$cache/$want"
+		rm -rf "${cache:?}/${want:?}"
 		mv "$cache/$want.tmp" "$cache/$want"
 		rm -f "$cache/$archive"
 	fi
@@ -74,9 +76,13 @@ fi
 export GOTOOLCHAIN=local GOPATH="$cache/gopath" GOCACHE="$cache/gocache" GOMODCACHE="$cache/gopath/pkg/mod"
 revision=$(git rev-parse HEAD)
 ldflags="-X main.Version=estate-${revision:0:8} -X main.Commit=$revision -X main.BuildDate=$(date -u +%FT%TZ)"
+# Build both into a private folder first, so a failed build never leaves one new and one old candidate.
 mkdir -p "$out"
-GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 "$gobin" build -ldflags "$ldflags" -o "$out/cliproxyapi-darwin-arm64" ./cmd/server
-GOOS=linux GOARCH=amd64 CGO_ENABLED=0 "$gobin" build -ldflags "$ldflags" -o "$out/cliproxyapi-linux-amd64" ./cmd/server
+stage=$(mktemp -d "${out%/}/.estate-build.XXXXXX")
+trap 'rm -rf "$stage"' EXIT
+GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 "$gobin" build -ldflags "$ldflags" -o "$stage/cliproxyapi-darwin-arm64" ./cmd/server
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 "$gobin" build -ldflags "$ldflags" -o "$stage/cliproxyapi-linux-amd64" ./cmd/server
+mv -f "$stage/cliproxyapi-darwin-arm64" "$stage/cliproxyapi-linux-amd64" "$out/"
 
 echo "revision $revision"
 cd "$out"

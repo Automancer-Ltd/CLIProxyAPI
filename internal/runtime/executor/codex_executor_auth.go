@@ -289,6 +289,11 @@ func (e *CodexExecutor) refreshLocked(ctx context.Context, auth *cliproxyauth.Au
 	forwardSIWC := homeEnabled && needSIWC && siwcRefreshToken == ""
 
 	if !needOuter && !needSIWC {
+		// The planner marks a rejected grant only when it would otherwise refresh it; a forced
+		// refresh of a rejected grant with no known expiry must still not report the stale token.
+		if cliproxyauth.IsForceRefreshContext(ctx) && codexOnlyRejectedGrants(auth, outerRefreshToken, siwcRefreshToken, diskRotatedOuter, diskRotatedSIWC) {
+			return nil, statusErr{code: http.StatusUnauthorized, msg: "codex executor: the refresh token was already rejected; sign in again"}
+		}
 		if !diskRotatedOuter && !diskRotatedSIWC && (plan.RejectedOuter || plan.RejectedSIWC) {
 			if auth.RefreshError != nil {
 				return nil, auth.RefreshError
@@ -565,4 +570,11 @@ func (e *CodexExecutor) resolveCodexModelIsCompat(auth *cliproxyauth.Auth, req c
 		return true
 	}
 	return false
+}
+
+// codexOnlyRejectedGrants reports whether a present grant is the one the server already rejected.
+func codexOnlyRejectedGrants(auth *cliproxyauth.Auth, outer, siwc string, rotatedOuter, rotatedSIWC bool) bool {
+	rejectedOuter := !rotatedOuter && outer != "" && strings.TrimSpace(auth.RejectedRefreshToken) == outer
+	rejectedSIWC := !rotatedSIWC && siwc != "" && strings.TrimSpace(auth.RejectedSIWCRefreshToken) == siwc
+	return rejectedOuter || rejectedSIWC
 }
