@@ -42,3 +42,7 @@ model, set `models.devin-catalog` back to `""` and delete this file.
   64,000 with image. Upstream's new paid variants `swe-2-1-lightning`, `swe-2-flash-lightning` and
   `nemotron-3-5-lightning` are left out, as SWE-2.1 Lightning was before; `TestEstateDevinCatalog` lists them.
   New here from upstream: `gpt-6-2-astra`, `gpt-6-2-sol`, `gemini-4-hydrogen`, `gemini-4-neon`.
+- 15 Dec 2026 (t35178 upstream sync): upstream's embedded Devin catalog added `gpt-6-3-astra`, `ergo-1-0` and
+  `swe-2-1-priority`. `devin models list` on m6 prices all three (High, Low and Med cost: $8/$40, $1/$3 and
+  $0.50/$2.50 per million input/output tokens), so they stay out of this file like the Lightning variants;
+  `TestEstateDevinCatalog` lists them. Adding one is a spending decision for Waseem.

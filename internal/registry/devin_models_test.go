@@ -476,9 +476,11 @@ func TestEstateDevinCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("embedded catalog invalid: %v", err)
 	}
-	// Paid "Lightning" variants added upstream after SWE-2.1 stay out of the estate
-	// catalog on purpose, so no lane reaches them (estate/README.md).
-	paidOmitted := map[string]bool{"swe-2-1-lightning": true, "swe-2-flash-lightning": true, "nemotron-3-5-lightning": true}
+	// Paid variants added upstream stay out of the estate catalog on purpose, so no lane
+	// reaches them (estate/README.md): the "Lightning" ones after SWE-2.1, and on 15 Dec 2026
+	// GPT-6.3 Astra, Ergo 1.0 and SWE-2.1 Priority (all priced in `devin models list`).
+	paidOmitted := map[string]bool{"swe-2-1-lightning": true, "swe-2-flash-lightning": true, "nemotron-3-5-lightning": true,
+		"gpt-6-3-astra": true, "ergo-1-0": true, "swe-2-1-priority": true}
 	for _, m := range embedded {
 		if byID[m.ID] == nil && !paidOmitted[m.ID] {
 			t.Errorf("estate catalog drops embedded model %q", m.ID)
