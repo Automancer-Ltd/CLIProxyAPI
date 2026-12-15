@@ -5,7 +5,10 @@
 # The whole suite does not fit the five-minute target on a hosted runner, so a
 # pull request builds the server and tests the Go packages it changes, plus the
 # hub packages (auth conductor and management handlers) on every run, because a
-# change elsewhere can break them without touching their files.
+# change elsewhere can break them without touching their files. An upstream sync
+# touches most packages and took 5m32s in one job (run 49539363889, 15 Dec
+# 2026), so vet+test is split across four shards and the required
+# build-and-test gate waits for every shard (t38215).
 # GitHub disabled this fork's workflows around 8 Nov 2026; they were re-enabled
 # 3 Dec 2026 through the Actions tab banner (t31934).
 name: estate-ci
@@ -22,11 +25,12 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build-and-test:
+  plan:
     runs-on: ${{ fromJSON(vars.CI_RUNNER || '"ubuntu-24.04"') }}
     # Stops a stuck job (ci_minutes.stuck); the speed target is ci_minutes.target.
-    # A 5-minute cap cancelled every run that touched internal/runtime/executor (PR #100, #102).
-    timeout-minutes: 20
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.shards.outputs.matrix }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,12 +39,12 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Build
-        run: go build -o /tmp/cli-proxy-api ./cmd/server
-      - name: Vet and test changed and hub packages
+      - name: Work out the package shards
+        id: shards
         env:
           BASE_REF: ${{ github.event.pull_request.base.sha || 'origin/main' }}
           HUB_PKGS: ./sdk/cliproxy/auth ./internal/api/handlers/management
+          SHARDS: "4"
         run: |
           # Intersect changed directories with packages owned by the root module.
           # Upstream also changes nested example modules and testdata fixtures;
@@ -50,6 +54,70 @@ jobs:
             while read -r dir; do [ -d "$dir" ] && realpath "$dir"; done;
             for pkg in $HUB_PKGS; do realpath "$pkg"; done; } | sort -u |
             comm -12 - "$RUNNER_TEMP/root-go-package-dirs" | sed "s|^$PWD/|./|")
+          echo "packages:"
+          echo "$pkgs"
+          # Pack the packages into SHARDS bins by source size (a cheap proxy
+          # for compile cost), heaviest first, so the slow executor/auth
+          # packages land on different runners.
+          matrix=$(echo "$pkgs" | while read -r pkg; do
+              dir="${pkg#./}"; [ "$dir" = "$pkg" ] && dir="$pkg"
+              bytes=$(find "$dir" -maxdepth 1 -name '*.go' -exec cat {} + 2>/dev/null | wc -c)
+              printf '%s %s\n' "$bytes" "$pkg"
+            done | sort -rn | awk -v n="$SHARDS" '
+              BEGIN{for(i=0;i<n;i++){load[i]=0; out[i]=""}}
+              {w=$1; pkg=$2; best=0; for(i=1;i<n;i++) if(load[i]<load[best]) best=i
+               load[best]+=w; out[best]=out[best] " " pkg}
+              END{printf "["; for(i=0;i<n;i++){printf "%s{\"shard\":%d,\"packages\":\"%s\"}", (i?",":""), i, out[i]}; print "]"}')
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "$matrix"
+
+  test:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ fromJSON(vars.CI_RUNNER || '"ubuntu-24.04"') }}
+    # Stops a stuck job (ci_minutes.stuck); the speed target is ci_minutes.target.
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Vet and test shard ${{ matrix.shard }}
+        run: |
+          pkgs="${{ matrix.packages }}"
+          if [ -z "${pkgs// /}" ]; then echo "empty shard"; exit 0; fi
           echo "$pkgs"
           go vet $pkgs
           go test -count=1 $pkgs
+
+  # The required status context for the 'main requires estate-ci' ruleset.
+  build-and-test:
+    needs: [plan, test]
+    if: ${{ always() }}
+    runs-on: ${{ fromJSON(vars.CI_RUNNER || '"ubuntu-24.04"') }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Assert every shard passed, then build the server
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$RESULTS"
+          if printf '%s' "$RESULTS" | grep -qE '"result"[[:space:]]*:[[:space:]]*"(failure|cancelled|timed_out|action_required|startup_failure|neutral)"'; then
+            echo "::error::A shard did not pass; see the failed job."
+            exit 1
+          fi
+          if printf '%s' "$RESULTS" | grep -qE '"result"[[:space:]]*:[[:space:]]*"skipped"'; then
+            echo "::error::A shard was skipped; the plan produced no package shards."
+            exit 1
+          fi
+      - name: Build
+        run: go build -o /tmp/cli-proxy-api ./cmd/server
