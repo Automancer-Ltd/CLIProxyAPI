@@ -229,6 +229,9 @@ func BuildConfigChangeDetails(oldCfg, newCfg *config.Config) []string {
 	if oldCfg.Codex.OrphanDelegationCompatibility != newCfg.Codex.OrphanDelegationCompatibility {
 		changes = append(changes, fmt.Sprintf("codex.orphan-delegation-compatibility: %t -> %t", oldCfg.Codex.OrphanDelegationCompatibility, newCfg.Codex.OrphanDelegationCompatibility))
 	}
+	if oldCfg.Claude.NonClaudeCodeClients != newCfg.Claude.NonClaudeCodeClients {
+		changes = append(changes, fmt.Sprintf("claude.non-claude-code-clients: %q -> %q", oldCfg.Claude.NonClaudeCodeClients, newCfg.Claude.NonClaudeCodeClients))
+	}
 	if oldCfg.Claude.ToolSearch != newCfg.Claude.ToolSearch {
 		changes = append(changes, fmt.Sprintf("claude.tool-search: %t -> %t", oldCfg.Claude.ToolSearch, newCfg.Claude.ToolSearch))
 	}

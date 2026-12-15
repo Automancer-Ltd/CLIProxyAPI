@@ -614,6 +614,13 @@ upstream:
     # API-key overrides use api-keys.claude[].keys[].cloak.mode.
     disable-claude-cloak-mode: false
 
+    # What happens to a request for a Claude subscription (OAuth) credential that does not come from
+    # Claude Code. "serve" (default) serves it, cloaked as above. "watch" serves it and logs the identity
+    # it claims ("claude-code-only: would refuse"). "refuse" answers 403 before any upstream call; the
+    # refusal is request-scoped, so no credential cools down. Unknown values act as "watch".
+    # API-key Claude credentials are never affected.
+    # non-claude-code-clients: serve
+
     # Optional provider-wide defaults for cloaked Claude requests (inherited by OAuth credentials
     # and cloaked API-key profiles; per-credential auth attributes and api-keys.claude[].keys[].cloak
     # override these values). Defaults remain unchanged when omitted.

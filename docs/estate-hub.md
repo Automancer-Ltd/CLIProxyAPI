@@ -191,6 +191,24 @@ The catalogue source is hot-reloaded with the config, so switching it needs no b
 edit the `models:` block in place, confirm `config file changed, reloading` in `~/Library/Logs/hub.log`,
 then `GET /v1/models` lists `devin/swe-2-1`. Undo by setting `devin-catalog: ""` again.
 
+## Claude subscriptions serve only Claude Code
+
+Waseem's rule (26 Oct 2026): a Claude subscription is used only through Claude Code. Anthropic permits
+subscription sign-in only for Claude Code and its own apps, so a cloaked request from another client
+risks the account. `upstream.claude.non-claude-code-clients` enforces it for Claude OAuth credentials:
+
+- `serve` (the default): today's behaviour; other clients are cloaked as Claude Code.
+- `watch`: serve, and log each request that is not from Claude Code at warn level, as
+  `claude-code-only: would refuse ...` with its claimed `user_agent`, `x_app`, `entrypoint`, the
+  detection signals, `path`, `client_ip`, `model` and `source_format`.
+- `refuse`: answer 403 ("Claude subscriptions on this hub serve only Claude Code ...") before any
+  translation or upstream call. The error is request-scoped: no credential cools down and rotation stops.
+
+A request counts as Claude Code when the existing detector confirms it (`Confirmed` or `ConfirmedShape`
+in `helps.DetectClaudeCodeRequest`), the same test that already lets Claude Code pass uncloaked; T3
+Code's Claude passes through `header-defaults.native-entrypoints`. Run `watch` first and check the log
+holds no real Claude Code before switching to `refuse`. The setting hot-reloads with the config.
+
 ## Antigravity is agy's alone (t15617)
 
 Waseem's Antigravity allowance is spent only by agy (decision 2.5 B). agy runs in API-key mode
