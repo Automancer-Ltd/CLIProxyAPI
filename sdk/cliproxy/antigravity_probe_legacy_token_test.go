@@ -31,7 +31,7 @@ func TestEstateAntigravityLegacyTokenProbeAdmission(t *testing.T) {
 	})
 	t.Run("connected", func(t *testing.T) {
 		key := svc.antigravityCapabilityKey(auth)
-		_, finish, active := svc.beginAntigravityAccountProbe(t.Context(), auth, key, "fixture-flight", coreauth.AntigravityAccessToken(auth))
+		_, finish, active, _ := svc.beginAntigravityAccountProbe(t.Context(), auth, key, "fixture-flight", coreauth.AntigravityAccessToken(auth))
 		defer finish()
 		if !active {
 			t.Fatal("valid legacy token was dropped at connection admission")

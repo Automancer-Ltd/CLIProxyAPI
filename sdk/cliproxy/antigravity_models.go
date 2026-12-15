@@ -1343,7 +1343,7 @@ func (s *Service) fetchAntigravityModelCapabilityHints(ctx context.Context, auth
 		if hints, cached := lookup(); cached {
 			return hints, nil
 		}
-		ctx, finish, active := s.beginAntigravityAccountProbe(ctx, auth, cacheKey, flightKey, accessToken)
+		ctx, finish, active, accountProbe := s.beginAntigravityAccountProbe(ctx, auth, cacheKey, flightKey, accessToken)
 		if !active {
 			return s.cachedAntigravityHintsForKey(auth, effectiveEndpoint, routeFingerprint, cacheKey, aicodeMode), nil
 		}
@@ -1393,6 +1393,11 @@ func (s *Service) fetchAntigravityModelCapabilityHints(ctx context.Context, auth
 		}
 		probeResult := s.probeAntigravityModelCapabilityHints(ctx, probeAuth, cfg, aicodeMode, v1internalURLs, proxyURL, accessToken, userAgent, cacheKey, routeFingerprint, snapshotRouteFingerprint)
 		hints, status := probeResult.hints, probeResult.status
+		// The credential may have rotated while the request was in flight, before
+		// the auth-change watcher cancels this probe. Publish nothing stale.
+		if !s.antigravityAccountProbeCurrent(accountProbe) {
+			return s.cachedAntigravityHintsForKey(probeAuth, effectiveEndpoint, routeFingerprint, cacheKey, aicodeMode), nil
+		}
 		terminalFailureKey := antigravityTerminalAuthFailureKey(probeAuth, accessToken)
 		terminalAuthError := false
 		terminalAuthID := probeAuth.ID
