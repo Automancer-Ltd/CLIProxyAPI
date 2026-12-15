@@ -120,16 +120,16 @@ header `x-opencode-session: estate-hub`, and one `api-key`. It serves these ids:
 One hub id can map to more than one upstream: model entries with the same alias in different
 API-key groups form a priority pool. The group with the higher `priority` serves while its
 credential is ready; a refusal cools that credential and the next tier serves the same id. The
-`zai` group carries `priority: 10` and serves `glm-5.3`, `glm-5.3-flash` and `glm-5.4` from the
-paid GLM Coding Plan; the `opencode-go` group (priority 0) registers the first two as the fallback
-tier, so the hub spends Z.AI first and OpenCode Go only when the plan refuses. This is how
-t14543 made the paid plan reachable from every lane host (2 Nov 2026).
+free OpenCode Zen tier (`opencode-zen-free`, `priority: -10`) backs `deepseek-v4.1-flash` this way.
+
+The Z.AI GLM Coding Plan (`zai` group, `priority: 10` over OpenCode Go for the GLM ids, t14543)
+expired and was removed on 15 Dec 2026 at Waseem's request: its quota endpoint answered "no
+coding plan", and nothing had asked for a GLM id since at least 13 Dec. `glm-5.3` and
+`glm-5.3-flash` are served by `opencode-go` alone now; `glm-5.4` was Z.AI-only and is gone.
 
 Priority governs new bindings and failover, not existing sessions. With session affinity on
-(the hub's default), a conversation that fell back to OpenCode Go stays bound to it even after
-Z.AI recovers, until the binding expires (`session-affinity-ttl`, 1h), a failure rebinds it, or
-a new conversation starts. Such a session keeps spending OpenCode Go while the Dispatcher's
-routing table accounts the route to zai — expected, not a bug; the meter shows the truth.
+(the hub's default), a conversation that fell back to a lower tier stays bound to it until the
+binding expires (`session-affinity-ttl`, 1h), a failure rebinds it, or a new conversation starts.
 
 `glm-5.3-flash-oc` remains the explicit OpenCode-only copy for times the estate wants OpenCode Go
 directly. A hub id must not contain a slash when a harness prefixes it
@@ -160,9 +160,8 @@ To check which credential serves an id, read
 `GET /v8/management/credentials/models?name=openai-compatibility:<group>:<id>` for each group
 (the management key applies; send it on stdin, never argv), and make one cold completion (no
 session headers) against the id: the selection log line in `~/Library/Logs/hub.log` names the
-credential that took it. Consume-first alone would rank OpenCode Go ahead of Z.AI here because
-its week resets sooner; it is the priority tier that decides, so a missing `priority` on the
-`zai` group silently hands the ids back to OpenCode Go.
+credential that took it. Within a pool it is the priority tier that decides, not consume-first,
+so a missing `priority` silently hands an id to whichever group's allowance resets sooner.
 
 Native-file failover and its migration/rollback are documented in
 [ops hub-failover.md](https://github.com/Automancer-Ltd/automancer-ops/blob/main/docs/hub-failover.md).
