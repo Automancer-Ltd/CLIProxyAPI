@@ -158,8 +158,8 @@ var usageFetchers = map[string]usageFetcher{
 	},
 	// Antigravity is read only through Google's own `agy usage --json` (usage_agy.go).
 	// The token and HTTP client are unused on purpose; pollUsage never resolves a token for it.
-	"antigravity": func(ctx context.Context, _ *http.Client, _ *coreauth.Auth, _ string) (usageResult, error) {
-		result, _, err := agyUsage.read(ctx)
+	"antigravity": func(ctx context.Context, _ *http.Client, auth *coreauth.Auth, _ string) (usageResult, error) {
+		result, _, err := agyUsage.readFor(ctx, auth)
 		return result, err
 	},
 	// Muse reports usage on the call that mints its API key. The minted key is

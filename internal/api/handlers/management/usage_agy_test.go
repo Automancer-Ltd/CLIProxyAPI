@@ -13,7 +13,7 @@ const agyGood = `{"command":{"name":"usage","data":{"groups":[{"name":"Gemini","
 
 func newTestAgyReader(out *[]string, runs *int) (*agyUsageReader, *time.Time) {
 	clock := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
-	r := &agyUsageReader{now: func() time.Time { return clock }}
+	r := &agyUsageReader{now: func() time.Time { return clock }, account: func(context.Context) (string, error) { return "gmail@example.test", nil }}
 	r.run = func(context.Context) ([]byte, error) {
 		*runs++
 		if len(*out) == 0 {
@@ -75,9 +75,38 @@ func TestPollAntigravityUsageNeverNeedsTokenOrNetwork(t *testing.T) {
 	old := agyUsage
 	agyUsage = r
 	t.Cleanup(func() { agyUsage = old })
-	auth := &coreauth.Auth{ID: "a", Provider: "antigravity"}
+	auth := &coreauth.Auth{ID: "a", Provider: "antigravity", Metadata: map[string]any{"email": "gmail@example.test"}}
 	rec := pollAntigravityUsage(context.Background(), auth, usageRecord{}, time.Now())
 	if rec.Error == "" || len(rec.Windows) != 0 || rec.Source != agyUsageSource || rec.PollFailures != 1 {
 		t.Fatalf("unexpected record %+v", rec)
+	}
+}
+
+func TestAgyUsageNeverCopiedToAnotherAccount(t *testing.T) {
+	out, runs := []string{agyGood}, 0
+	r, _ := newTestAgyReader(&out, &runs)
+	gmail := &coreauth.Auth{ID: "g", Provider: "antigravity", Metadata: map[string]any{"email": "Gmail@Example.test"}}
+	wilyas := &coreauth.Auth{ID: "w", Provider: "antigravity", Metadata: map[string]any{"email": "w@example.test"}}
+	noEmail := &coreauth.Auth{ID: "n", Provider: "antigravity"}
+	if res, _, err := r.readFor(context.Background(), gmail); err != nil || len(res.windows) != 1 {
+		t.Fatalf("matching account: %+v %v", res, err)
+	}
+	for _, a := range []*coreauth.Auth{wilyas, noEmail} {
+		if res, at, err := r.readFor(context.Background(), a); err == nil || len(res.windows) != 0 || !at.IsZero() {
+			t.Fatalf("%s got another account's reading: %+v %v", a.ID, res, err)
+		}
+	}
+	if runs != 1 {
+		t.Fatalf("runs = %d", runs)
+	}
+}
+
+func TestAgyUsageUnknownAccountIsUnavailable(t *testing.T) {
+	out, runs := []string{agyGood}, 0
+	r, _ := newTestAgyReader(&out, &runs)
+	r.account = func(context.Context) (string, error) { return "", errAgyUsageUnavailable }
+	a := &coreauth.Auth{ID: "g", Metadata: map[string]any{"email": "gmail@example.test"}}
+	if res, _, err := r.readFor(context.Background(), a); err == nil || len(res.windows) != 0 {
+		t.Fatalf("want unavailable, got %+v %v", res, err)
 	}
 }
