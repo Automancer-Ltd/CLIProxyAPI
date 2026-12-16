@@ -28,7 +28,7 @@ covers, move what upstream relocated, and update this list in the same pull requ
   signed key that reaches only the page's four calls, and keeps only that in the browser (t39091). The check is
   in the management middleware; upstream's own panel still uses the management key.
 - Pollers: Codex credit balance, Devin daily and weekly quota, Muse windows, Grok's weekly pool, Mistral budget and
-  Vibe allowance, Claude banked resets (`cedar_ember`), Qwen Cloud token plan naming.
+  Vibe allowance, Claude banked resets (`cedar_ember`).
 
 ## Credential safety
 

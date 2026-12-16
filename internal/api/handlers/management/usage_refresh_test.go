@@ -233,16 +233,20 @@ func TestMetaUsagePollUsesCurrentClientRequest(t *testing.T) {
 
 // API keys from the config file are polled by the service their base URL names;
 // a Claude or Codex API key is never sent to a login's usage endpoint.
+// The retired CommandCode, Z.ai and Qwen Cloud hosts get no usage probe, so no
+// upstream call is made for them (t39210).
 func TestUsageKindMatchesAPIKeysByBaseURL(t *testing.T) {
 	for base, want := range map[string]string{
-		"https://api.deepseek.com/v1":            "deepseek",
-		"https://api.commandcode.ai/provider/v1": "commandcode",
-		"https://api.z.ai/api/coding/paas/v4":    "zai",
-		"https://opencode.ai/zen/go/v1":          "opencode-go",
-		"https://api.mistral.ai/v1":              "mistral",
-		"https://opencode.ai/zen/v1":             "",
-		"http://automancer-vps:8100/v1":          "",
-		"":                                       "",
+		"https://api.deepseek.com/v1":                                 "deepseek",
+		"https://api.commandcode.ai/provider/v1":                      "",
+		"https://api.z.ai/api/coding/paas/v4":                         "",
+		"https://open.bigmodel.cn/api/coding/paas/v4":                 "",
+		"https://token-plan.maas.qwencloudapi.com/compatible-mode/v1": "",
+		"https://opencode.ai/zen/go/v1":                               "opencode-go",
+		"https://api.mistral.ai/v1":                                   "mistral",
+		"https://opencode.ai/zen/v1":                                  "",
+		"http://automancer-vps:8100/v1":                               "",
+		"":                                                            "",
 	} {
 		auth := &coreauth.Auth{Provider: "openai-compatible-x", Attributes: map[string]string{"source": "config:x[1]", "base_url": base}}
 		if got := usageKind(auth); got != want {
@@ -312,26 +316,12 @@ func TestUsageParsersReadAPIKeyProviders(t *testing.T) {
 	if deepseek.balance == nil || *deepseek.balance != (usageBalance{Left: 110, Currency: "CNY"}) {
 		t.Errorf("deepseek balance = %+v", deepseek.balance)
 	}
-	commandcode := parseCommandCodeUsage(gjson.Parse(`{"credits":{"monthlyCredits":28.05,"purchasedCredits":0},
-		"windowLimits":{"fiveHour":{"cap":10,"used":2.5,"resetAt":"2100-01-01T05:00:00Z"},"weekly":{"cap":40,"used":10}}}`),
-		gjson.Parse(`{"success":true,"data":{"planId":"individual-goat","status":"active","currentPeriodEnd":"2100-01-20T00:00:00Z"}}`))
-	if commandcode.plan != "GOAT" || commandcode.balance == nil || *commandcode.balance != (usageBalance{Left: 28.05, Total: 70, Currency: "USD"}) ||
-		len(commandcode.windows) != 3 || commandcode.windows[0].UsedPercent != 25 || math.Abs(commandcode.windows[2].UsedPercent-59.93) > 0.01 ||
-		!commandcode.windows[2].ResetAt.Equal(time.Date(2100, 1, 20, 0, 0, 0, 0, time.UTC)) {
-		t.Errorf("commandcode = %q %+v %+v", commandcode.plan, commandcode.balance, commandcode.windows)
-	}
 	for _, tc := range []struct {
 		name   string
 		result usageResult
 		plan   string
 		want   []coreauth.UsageWindow
 	}{
-		{"glm", parseZaiUsage(gjson.Parse(`{"code":200,"success":true,"data":{"planName":"Pro","limits":[
-			{"type":"TOKENS_LIMIT","unit":3,"number":5,"percentage":25,"nextResetTime":4102462800000},
-			{"type":"TOKENS_LIMIT","unit":6,"number":1,"percentage":9},
-			{"type":"TIME_LIMIT","unit":5,"number":1,"usage":1000,"currentValue":224,"percentage":22}]}}`)),
-			"Pro", []coreauth.UsageWindow{{UsedPercent: 25, WindowMinutes: 300, ResetAt: time.Date(2100, 1, 1, 5, 0, 0, 0, time.UTC)},
-				{UsedPercent: 9, WindowMinutes: 10080}, {Label: "MCP", UsedPercent: 22, WindowMinutes: usageMonthMinutes}}},
 		{"opencode go", parseOpenCodeGoUsage(gjson.Parse(`{"usage":{"rolling":{"percent":3,"resetInSec":18000},
 			"weekly":{"percent":1,"resetInSec":266500},"monthly":{"percent":0}}}`), now),
 			"", []coreauth.UsageWindow{{UsedPercent: 3, WindowMinutes: 300, ResetAt: now.Add(5 * time.Hour)},

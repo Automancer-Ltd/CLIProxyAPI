@@ -97,10 +97,6 @@ func usageKind(auth *coreauth.Auth) string {
 	switch host := strings.ToLower(base.Hostname()); {
 	case host == "api.deepseek.com":
 		return "deepseek"
-	case host == "commandcode.ai" || strings.HasSuffix(host, ".commandcode.ai"):
-		return "commandcode"
-	case host == "api.z.ai" || host == "open.bigmodel.cn":
-		return "zai"
 	case host == "opencode.ai" && strings.Contains(base.Path, "/go"):
 		return "opencode-go"
 	case host == "api.mistral.ai":
@@ -204,28 +200,6 @@ var usageFetchers = map[string]usageFetcher{
 	"deepseek": func(ctx context.Context, client *http.Client, _ *coreauth.Auth, token string) (usageResult, error) {
 		body, err := usageRequest(ctx, client, http.MethodGet, "https://api.deepseek.com/user/balance", nil, map[string]string{"Authorization": "Bearer " + token})
 		return parseDeepSeekBalance(body), err
-	},
-	// CommandCode reports credits and rolling limits on one call and the plan,
-	// which sizes the monthly grant and dates its end, on another.
-	"commandcode": func(ctx context.Context, client *http.Client, _ *coreauth.Auth, token string) (usageResult, error) {
-		headers := map[string]string{"Authorization": "Bearer " + token}
-		credits, err := usageRequest(ctx, client, http.MethodGet, "https://api.commandcode.ai/alpha/billing/credits", nil, headers)
-		if err != nil {
-			return usageResult{}, err
-		}
-		subscription, errSubscription := usageRequest(ctx, client, http.MethodGet, "https://api.commandcode.ai/alpha/billing/subscriptions", nil, headers)
-		if errSubscription != nil {
-			log.WithError(errSubscription).Debug("usage refresh: commandcode subscription")
-		}
-		return parseCommandCodeUsage(credits, subscription), nil
-	},
-	"zai": func(ctx context.Context, client *http.Client, auth *coreauth.Auth, token string) (usageResult, error) {
-		base, _ := url.Parse(strings.TrimSpace(auth.Attributes["base_url"]))
-		body, err := usageRequest(ctx, client, http.MethodGet, "https://"+base.Host+"/api/monitor/usage/quota/limit", nil, map[string]string{"Authorization": "Bearer " + token})
-		if err == nil && !body.Get("success").Bool() {
-			err = fmt.Errorf("quota endpoint refused: %s", body.Get("msg").String())
-		}
-		return parseZaiUsage(body), err
 	},
 	"opencode-go": func(ctx context.Context, client *http.Client, _ *coreauth.Auth, token string) (usageResult, error) {
 		body, err := usageRequest(ctx, client, http.MethodGet, "https://opencode.ai/zen/go/v1/usage", nil, map[string]string{"Authorization": "Bearer " + token})
@@ -609,84 +583,6 @@ func parseDeepSeekBalance(body gjson.Result) usageResult {
 		return usageResult{}
 	}
 	return usageResult{balance: &usageBalance{Left: info.Get("total_balance").Float(), Currency: info.Get("currency").String()}}
-}
-
-// commandCodePlans sizes each plan's monthly credit grant in USD, from
-// commandcode.ai/pricing, for credit replies that do not carry the grant.
-var commandCodePlans = map[string]struct {
-	name string
-	usd  float64
-}{
-	"individual-go": {"Go", 10}, "individual-go-v1": {"Go", 10}, "individual-goat": {"GOAT", 70},
-	"individual-pro": {"Pro", 30}, "individual-pro-v1": {"Pro", 80}, "individual-max": {"Max", 150},
-	"individual-ultra": {"Ultra", 300},
-}
-
-// parseCommandCodeUsage reads /billing/credits (5-hour and weekly caps, and the
-// USD left in the monthly grant) and /billing/subscriptions (plan, period end).
-func parseCommandCodeUsage(credits, subscription gjson.Result) usageResult {
-	var result usageResult
-	limits := credits.Get("windowLimits")
-	if !limits.Exists() {
-		limits = credits.Get("credits.windowLimits")
-	}
-	for _, window := range []struct {
-		key     string
-		minutes float64
-	}{{"fiveHour", 300}, {"weekly", usageWeekMinutes}} {
-		limit := limits.Get(window.key)
-		if cap := limit.Get("cap").Float(); cap > 0 {
-			result.windows = append(result.windows, coreauth.UsageWindow{UsedPercent: min(100, limit.Get("used").Float()/cap*100),
-				WindowMinutes: window.minutes, ResetAt: usageTime(limit.Get("resetAt"))})
-		}
-	}
-	left := credits.Get("credits.monthlyCredits")
-	if !left.Exists() {
-		return result
-	}
-	planID := strings.ToLower(subscription.Get("data.planId").String())
-	plan := commandCodePlans[planID]
-	result.plan = plan.name
-	if result.plan == "" {
-		result.plan = planID
-	}
-	total := credits.Get("credits.monthlyCreditsGranted").Float()
-	if total <= 0 {
-		total = plan.usd
-	}
-	result.balance = &usageBalance{Left: left.Float(), Total: total, Currency: "USD"}
-	if total > 0 {
-		result.windows = append(result.windows, coreauth.UsageWindow{UsedPercent: min(100, max(0, (total-left.Float())/total*100)),
-			WindowMinutes: usageMonthMinutes, ResetAt: usageTime(subscription.Get("data.currentPeriodEnd"))})
-	}
-	return result
-}
-
-// parseZaiUsage reads the GLM coding plan's quota/limit: token windows (5-hour
-// and weekly) and the monthly count of web search and reader calls ("MCP").
-func parseZaiUsage(body gjson.Result) usageResult {
-	data := body.Get("data")
-	var result usageResult
-	for _, key := range []string{"planName", "plan", "plan_type", "packageName", "level"} {
-		if plan := strings.TrimSpace(data.Get(key).String()); plan != "" {
-			result.plan = plan
-			break
-		}
-	}
-	unitMinutes := map[int64]float64{1: 24 * 60, 3: 60, 5: 1, 6: usageWeekMinutes}
-	for _, limit := range data.Get("limits").Array() {
-		unit, number := limit.Get("unit").Int(), limit.Get("number").Int()
-		window := coreauth.UsageWindow{UsedPercent: limit.Get("percentage").Float(), WindowMinutes: float64(number) * unitMinutes[unit],
-			ResetAt: usageTime(limit.Get("nextResetTime"))}
-		if limit.Get("type").String() == "TIME_LIMIT" {
-			window.Label = "MCP"
-			if unit == 5 && number == 1 {
-				window.WindowMinutes = usageMonthMinutes
-			}
-		}
-		result.windows = append(result.windows, window)
-	}
-	return result
 }
 
 // parseMistralUsage reads /v1/billing/budget. The top-level fields are the API

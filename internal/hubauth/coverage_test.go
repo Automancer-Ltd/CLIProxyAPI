@@ -28,7 +28,7 @@ func staticConfig(t *testing.T) *config.Config {
     - name: deepseek
       base-url: https://fixture.invalid/v1
       keys: [{api-key: fixture-secret-key}]
-    - name: zai
+    - name: fireworks-nexus
       base-url: https://fixture.invalid/v1
       keys: [{api-key: fixture-secret-key}]
     - name: opencode-go
