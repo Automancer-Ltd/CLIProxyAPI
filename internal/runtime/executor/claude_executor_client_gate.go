@@ -35,6 +35,7 @@ func (e *ClaudeExecutor) claudeCodeOnlyGate(ctx context.Context, auth *cliproxya
 		return nil
 	}
 	fields := log.Fields{
+		"operation":        "claude_code_only",
 		"mode":             mode,
 		"model":            req.Model,
 		"source_format":    opts.SourceFormat.String(),
@@ -50,9 +51,9 @@ func (e *ClaudeExecutor) claudeCodeOnlyGate(ctx context.Context, auth *cliproxya
 		fields["client_ip"] = ginCtx.ClientIP()
 	}
 	if mode == helps.ClaudeNonClaudeCodeWatch {
-		log.WithFields(fields).Warn("claude-code-only: would refuse a request that is not from Claude Code")
+		helps.LogWithRequestID(ctx).WithFields(fields).Warn("claude-code-only: would refuse a request that is not from Claude Code")
 		return nil
 	}
-	log.WithFields(fields).Warn("claude-code-only: refused a request that is not from Claude Code")
+	helps.LogWithRequestID(ctx).WithFields(fields).Warn("claude-code-only: refused a request that is not from Claude Code")
 	return cliproxyauth.NewClaudeCodeOnlyRefusal(claudeCodeOnlyMessage)
 }

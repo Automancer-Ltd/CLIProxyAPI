@@ -301,3 +301,27 @@ func TestLogFormatterFormatsShortRequestID(t *testing.T) {
 		t.Fatalf("formatted line %q does not contain expected placeholder [--------]", lineEmpty)
 	}
 }
+
+func TestLogFormatterPrintsClaudeCodeOnlyClientFields(t *testing.T) {
+	entry := log.NewEntry(log.New())
+	entry.Time = time.Date(2026, 12, 16, 10, 0, 16, 0, time.Local)
+	entry.Level = log.WarnLevel
+	entry.Message = "claude-code-only: would refuse a request that is not from Claude Code"
+	entry.Data["operation"] = "claude_code_only"
+	entry.Data["mode"] = "watch"
+	entry.Data["model"] = "claude-opus-5-5"
+	entry.Data["client_ip"] = "100.69.184.34"
+	entry.Data["path"] = "/v1/messages"
+	entry.Data["user_agent"] = "Anthropic/JS 0.60.0"
+
+	formatted, errFormat := (&LogFormatter{}).Format(entry)
+	if errFormat != nil {
+		t.Fatalf("Format() error = %v", errFormat)
+	}
+	line := string(formatted)
+	for _, want := range []string{"client_ip=100.69.184.34", "path=/v1/messages", `user_agent="Anthropic/JS 0.60.0"`} {
+		if !strings.Contains(line, want) {
+			t.Fatalf("formatted line %q missing %s", line, want)
+		}
+	}
+}
