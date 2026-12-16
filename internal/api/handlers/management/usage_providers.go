@@ -479,26 +479,35 @@ func parseXAIUsage(body gjson.Result) usageResult {
 	return result
 }
 
-// parseAntigravityUsage reads retrieveUserQuotaSummary: groups (the Gemini pool
-// and the Claude/GPT pool) of buckets with a remaining fraction and a cadence.
+// parseAntigravityUsage reads the quota groups (the Gemini pool and the Claude/GPT pool)
+// of buckets with a remaining fraction and a cadence. retrieveUserQuotaSummary wraps them
+// in response or summary and uses camelCase; agy usage --json (1.5.31) puts the same
+// groups under command.data in snake_case, and omits reset_time on an idle bucket.
 func parseAntigravityUsage(body gjson.Result) usageResult {
-	for _, wrapper := range []string{"response", "summary"} {
+	for _, wrapper := range []string{"response", "summary", "command.data"} {
 		if body.Get(wrapper + ".groups").Exists() {
 			body = body.Get(wrapper)
 		}
 	}
 	var result usageResult
 	for _, group := range body.Get("groups").Array() {
+		label := group.Get("displayName").String()
+		if label == "" {
+			label = group.Get("name").String()
+		}
 		for _, bucket := range group.Get("buckets").Array() {
 			remaining := bucket.Get("remainingFraction")
+			if !remaining.Exists() {
+				remaining = bucket.Get("remaining_fraction")
+			}
 			if !remaining.Exists() {
 				remaining = bucket.Get("remaining.remainingFraction")
 			}
 			if bucket.Get("disabled").Bool() || !remaining.Exists() {
 				continue
 			}
-			result.windows = append(result.windows, coreauth.UsageWindow{Label: group.Get("displayName").String(),
-				UsedPercent: 100 - remaining.Float()*100, WindowMinutes: antigravityBucketMinutes(bucket), ResetAt: usageTime(bucket.Get("resetTime"))})
+			result.windows = append(result.windows, coreauth.UsageWindow{Label: label,
+				UsedPercent: 100 - remaining.Float()*100, WindowMinutes: antigravityBucketMinutes(bucket), ResetAt: usageTime(bucket.Get("resetTime"), bucket.Get("reset_time"))})
 		}
 	}
 	return result
