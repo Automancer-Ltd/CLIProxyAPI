@@ -122,6 +122,21 @@ func TestUsageParsersReadProviderShapes(t *testing.T) {
 		{"antigravity", parseAntigravityUsage(gjson.Parse(`{"response":{"groups":[{"displayName":"Gemini","buckets":[
 			{"bucketId":"gemini-5h","remainingFraction":0.75},{"window":"weekly","remaining":{"remainingFraction":1}},{"bucketId":"x","disabled":true,"remainingFraction":0}]}]}}`)),
 			"", []coreauth.UsageWindow{{Label: "Gemini", UsedPercent: 25, WindowMinutes: 300}, {Label: "Gemini", WindowMinutes: 10080}}},
+		// agy usage --json (1.5.31) nests the same groups under command.data in snake_case.
+		// An idle bucket omits reset_time, so that window stays untimed rather than invented.
+		{"antigravity agy usage --json", parseAntigravityUsage(gjson.Parse(`{"command":{"data":{"groups":[
+			{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.25399550795555115,"reset_time":"2026-12-20T20:33:43Z"},
+			{"id":"gemini-5h","window":"5h","remaining_fraction":0.9646050930023193,"reset_time":"2026-12-16T02:01:09Z"}]},
+			{"name":"Claude and GPT models","buckets":[{"id":"3p-weekly","window":"weekly","remaining_fraction":0.70384681224823,"reset_time":"2026-12-21T14:03:46Z"},
+			{"id":"3p-5h","window":"5h","remaining_fraction":1}]}]}}}`)),
+			"", []coreauth.UsageWindow{
+				{Label: "Gemini Models", UsedPercent: 74.60044920444489, WindowMinutes: 10080, ResetAt: time.Date(2026, 12, 20, 20, 33, 43, 0, time.UTC)},
+				{Label: "Gemini Models", UsedPercent: 3.5394906997680664, WindowMinutes: 300, ResetAt: time.Date(2026, 12, 16, 2, 1, 9, 0, time.UTC)},
+				{Label: "Claude and GPT models", UsedPercent: 29.615318775177002, WindowMinutes: 10080, ResetAt: time.Date(2026, 12, 21, 14, 3, 46, 0, time.UTC)},
+				{Label: "Claude and GPT models", WindowMinutes: 300}}},
+		// A signed-out CLI, a missing binary and a stale body with no groups are an unknown reading.
+		{"antigravity no reading", parseAntigravityUsage(gjson.Parse(`{"status":"ERROR","error":"Please sign in to view account usage."}`)),
+			"", nil},
 		{"devin", devinUsage(&devinauth.DevinUserStatus{Plan: "Max", DailyQuotaRemainingPercent: 75, DailyQuotaResetAt: time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC), WeeklyQuotaRemainingPercent: 0}),
 			"Max", []coreauth.UsageWindow{{UsedPercent: 25, WindowMinutes: 1440, ResetAt: time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)}}},
 		{"muse", parseMetaUsage(gjson.Parse(`{"subs_tier_name":"Muse Max","subs_usage":{
@@ -132,10 +147,28 @@ func TestUsageParsersReadProviderShapes(t *testing.T) {
 		{"muse plan only", parseMetaUsage(gjson.Parse(`{"subs_tier_name":"Muse Code Max Usage"}`)),
 			"Muse Code Max Usage", nil},
 	} {
-		if tc.result.plan != tc.plan || fmt.Sprint(tc.result.windows) != fmt.Sprint(tc.want) {
+		if tc.result.plan != tc.plan || !usageWindowsEqual(tc.result.windows, tc.want) {
 			t.Errorf("%s = %q %+v, want %q %+v", tc.name, tc.result.plan, tc.result.windows, tc.plan, tc.want)
 		}
 	}
+}
+
+// usageWindowsEqual compares windows field by field. Used percent is compared
+// to a tolerance because a remaining fraction's complement does not round-trip
+// through Sprint of a hand-written literal (agy usage --json fractions).
+func usageWindowsEqual(got, want []coreauth.UsageWindow) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for i := range got {
+		if got[i].Label != want[i].Label || got[i].WindowMinutes != want[i].WindowMinutes || !got[i].ResetAt.Equal(want[i].ResetAt) {
+			return false
+		}
+		if diff := got[i].UsedPercent - want[i].UsedPercent; diff > 1e-9 || diff < -1e-9 {
+			return false
+		}
+	}
+	return true
 }
 
 // A Devin poll that reads an exhausted weekly window makes the account spent for the
