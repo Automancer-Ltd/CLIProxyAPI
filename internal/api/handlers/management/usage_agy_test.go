@@ -3,6 +3,7 @@ package management
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -76,7 +77,7 @@ func TestPollAntigravityUsageNeverNeedsTokenOrNetwork(t *testing.T) {
 	agyUsage = r
 	t.Cleanup(func() { agyUsage = old })
 	auth := &coreauth.Auth{ID: "a", Provider: "antigravity", Metadata: map[string]any{"email": "gmail@example.test"}}
-	rec := pollAntigravityUsage(context.Background(), auth, usageRecord{}, time.Now())
+	rec := pollAntigravityUsage(context.Background(), auth, usageRecord{}, time.Now(), nil)
 	if rec.Error == "" || len(rec.Windows) != 0 || rec.Source != agyUsageSource || rec.PollFailures != 1 {
 		t.Fatalf("unexpected record %+v", rec)
 	}
@@ -108,5 +109,61 @@ func TestAgyUsageUnknownAccountIsUnavailable(t *testing.T) {
 	a := &coreauth.Auth{ID: "g", Metadata: map[string]any{"email": "gmail@example.test"}}
 	if res, _, err := r.readFor(context.Background(), a); err == nil || len(res.windows) != 0 {
 		t.Fatalf("want unavailable, got %+v %v", res, err)
+	}
+}
+
+func TestAgyUsageReadsTwoOfficialSessionsIndependently(t *testing.T) {
+	localOutput, localRuns := []string{agyGood}, 0
+	remoteOutput, remoteRuns := []string{strings.Replace(agyGood, "0.75", "0.25", 1)}, 0
+	local, _ := newTestAgyReader(&localOutput, &localRuns)
+	remote, _ := newTestAgyReader(&remoteOutput, &remoteRuns)
+	remote.account = func(context.Context) (string, error) { return "w@example.test", nil }
+	old := agyUsage
+	agyUsage = local
+	agyRemote.Store("second-cli", remote)
+	t.Cleanup(func() {
+		agyUsage = old
+		agyRemote.Delete("second-cli")
+	})
+	hosts := map[string]string{"w@example.test": "second-cli", "wrong@example.test": "second-cli"}
+	for email, used := range map[string]float64{"gmail@example.test": 25, "w@example.test": 75} {
+		auth := &coreauth.Auth{Provider: "antigravity", Metadata: map[string]any{"email": email}}
+		got, _, err := readAgyUsageFor(context.Background(), auth, hosts)
+		if err != nil || len(got.windows) != 1 || got.windows[0].UsedPercent != used {
+			t.Fatalf("%s: got %+v, %v", email, got.windows, err)
+		}
+	}
+	wrong := &coreauth.Auth{Provider: "antigravity", Metadata: map[string]any{"email": "wrong@example.test"}}
+	if got, at, err := readAgyUsageFor(context.Background(), wrong, hosts); err == nil || !at.IsZero() || len(got.windows) != 0 {
+		t.Fatalf("mismatched remote account returned quota: %+v, %v", got.windows, err)
+	}
+	if localRuns != 1 || remoteRuns != 1 {
+		t.Fatalf("quota reads: local %d, remote %d", localRuns, remoteRuns)
+	}
+}
+
+func TestAgyUsageDiscardsAccountSwitchDuringRead(t *testing.T) {
+	out, runs := []string{agyGood}, 0
+	r, _ := newTestAgyReader(&out, &runs)
+	accounts := []string{"gmail@example.test", "w@example.test"}
+	r.account = func(context.Context) (string, error) {
+		email := accounts[0]
+		accounts = accounts[1:]
+		return email, nil
+	}
+	auth := &coreauth.Auth{Provider: "antigravity", Metadata: map[string]any{"email": "gmail@example.test"}}
+	if got, at, err := r.readFor(context.Background(), auth); err == nil || !at.IsZero() || len(got.windows) != 0 {
+		t.Fatalf("account switched during quota read: %+v, %v", got.windows, err)
+	}
+}
+
+func TestAgyUsageIgnoresUnattributedSavedQuota(t *testing.T) {
+	auth := &coreauth.Auth{ID: "w", Provider: "antigravity", Metadata: map[string]any{"email": "w@example.test"}}
+	store := usageStore{}
+	for _, email := range []string{"", "gmail@example.test", "w@example.test"} {
+		store.set(auth.ID, usageRecord{UsageAccount: email, FetchedAt: time.Unix(1, 0)})
+		if kept := !store.getFor(auth).FetchedAt.IsZero(); kept != (email == "w@example.test") {
+			t.Fatalf("saved quota for %q: kept=%t", email, kept)
+		}
 	}
 }

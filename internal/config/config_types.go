@@ -916,6 +916,8 @@ type UsageRefreshConfig struct {
 	// Providers limits the poll to these providers (claude, codex, kimi, xai,
 	// antigravity, meta). Empty polls every supported provider.
 	Providers []string `yaml:"providers,omitempty" json:"providers,omitempty"`
+	// AntigravityCLIHosts maps an account email to an SSH host with its own signed-in agy CLI.
+	AntigravityCLIHosts map[string]string `yaml:"antigravity-cli-hosts,omitempty" json:"antigravity-cli-hosts,omitempty"`
 }
 
 // OAuthModelAlias defines a model ID alias for a specific channel.
