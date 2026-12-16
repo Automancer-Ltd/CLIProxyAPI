@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/MoeForge/moego/json"
 	"io"
 	"net/http"
 	"net/url"
@@ -15,12 +14,10 @@ import (
 	"time"
 
 	gjson "github.com/MoeForge/moego/ojson"
-	antigravityauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/antigravity"
 	devinauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/devin"
 	kimiauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/kimi"
 	xaiauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/xai"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/buildinfo"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/misc"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	log "github.com/sirupsen/logrus"
 )
@@ -163,19 +160,11 @@ var usageFetchers = map[string]usageFetcher{
 		})
 		return parseXAIUsage(body), err
 	},
-	"antigravity": func(ctx context.Context, client *http.Client, auth *coreauth.Auth, token string) (usageResult, error) {
-		project := authProjectID(auth)
-		if project == "" {
-			return usageResult{}, errors.New("credential has no project id")
-		}
-		payload, _ := json.Marshal(map[string]string{"project": project})
-		body, err := usageRequest(ctx, client, http.MethodPost,
-			antigravityauth.DailyAPIEndpoint+"/"+antigravityauth.APIVersion+":retrieveUserQuotaSummary", payload, map[string]string{
-				"Authorization": "Bearer " + token,
-				"Content-Type":  "application/json",
-				"User-Agent":    misc.AntigravityUserAgent(),
-			})
-		return parseAntigravityUsage(body), err
+	// Antigravity is read only through Google's own `agy usage --json` (usage_agy.go).
+	// The token and HTTP client are unused on purpose; pollUsage never resolves a token for it.
+	"antigravity": func(ctx context.Context, _ *http.Client, _ *coreauth.Auth, _ string) (usageResult, error) {
+		result, _, err := agyUsage.read(ctx)
+		return result, err
 	},
 	// Muse reports usage on the call that mints its API key. The minted key is
 	// discarded; the executor keeps the one it already holds. Current clients
