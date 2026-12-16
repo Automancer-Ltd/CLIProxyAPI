@@ -24,6 +24,9 @@ covers, move what upstream relocated, and update this list in the same pull requ
 ## Usage and the dashboard
 
 - `/hub` dashboard and the provider usage refresher; `/v8/management/credentials/usage`.
+- **Dashboard keys** (`internal/api/handlers/management/dashboard_token.go`): `/hub` trades the management key for a
+  signed key that reaches only the page's four calls, and keeps only that in the browser (t39091). The check is
+  in the management middleware; upstream's own panel still uses the management key.
 - Pollers: Codex credit balance, Devin daily and weekly quota, Muse windows, Grok's weekly pool, Mistral budget and
   Vibe allowance, Claude banked resets (`cedar_ember`), Qwen Cloud token plan naming.
 
@@ -78,7 +81,7 @@ covers, move what upstream relocated, and update this list in the same pull requ
 - `.github/workflows/estate-ci.yml` is the fork's only CI; upstream's workflows are disabled on the fork (t10411).
   Job timeout is the stuck-job floor, 20 minutes; `main` requires `build-and-test`; a govulncheck job (t38202)
   (15 Dec 2026).
-- `/hub` carries a strict Content-Security-Policy, since the page holds the management key (t38202).
+- `/hub` carries a strict Content-Security-Policy, since the page holds a hub key (t38202).
 - `scripts/estate-build.sh` builds both release candidates (15 Dec 2026).
 - `docs/estate-hub.md`, `docs/estate-hub-plan.md`, `docs/t3-code.md`, this file.
 

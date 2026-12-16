@@ -375,10 +375,16 @@ func (h *Handler) Middleware() gin.HandlerFunc {
 		}
 
 		snapshot := h.managementAuthSnapshot()
-		allowed, statusCode, errMsg := h.authenticateManagementKey(snapshot, clientIP, localClient, provided)
+		allowed, dashboard, statusCode, errMsg := h.authenticate(snapshot, clientIP, localClient, provided, true)
 		if !allowed {
 			c.AbortWithStatusJSON(statusCode, gin.H{"error": errMsg})
 			return
+		}
+		if dashboard {
+			if statusCode, errMsg = checkDashboardScope(c); statusCode != 0 {
+				c.AbortWithStatusJSON(statusCode, gin.H{"error": errMsg})
+				return
+			}
 		}
 		if c.Request.Method != http.MethodOptions {
 			setHeader := func(id string) { c.Header(ServerIDHeader, id) }
@@ -413,16 +419,21 @@ func (h *Handler) managementAuthSnapshot() managementAuthConfig {
 
 // AuthenticateManagementKey verifies the provided management key for the given client.
 // It mirrors the behaviour of Middleware() so non-HTTP callers can reuse the same logic.
+// A dashboard key is refused here: it is only for the dashboard's HTTP calls.
 func (h *Handler) AuthenticateManagementKey(clientIP string, localClient bool, provided string) (bool, int, string) {
-	return h.authenticateManagementKey(h.managementAuthSnapshot(), clientIP, localClient, provided)
+	allowed, _, statusCode, errMsg := h.authenticate(h.managementAuthSnapshot(), clientIP, localClient, provided, false)
+	return allowed, statusCode, errMsg
 }
 
-func (h *Handler) authenticateManagementKey(cfg managementAuthConfig, clientIP string, localClient bool, provided string) (bool, int, string) {
+// authenticate checks a management key or, when acceptDashboard is set, a dashboard
+// key. dashboard reports that a dashboard key was accepted, so the caller must limit
+// the request to the dashboard's calls.
+func (h *Handler) authenticate(cfg managementAuthConfig, clientIP string, localClient bool, provided string, acceptDashboard bool) (allowed, dashboard bool, statusCode int, errMsg string) {
 	const maxFailures = 5
 	const banDuration = 30 * time.Minute
 
 	if h == nil {
-		return false, http.StatusForbidden, "remote management disabled"
+		return false, false, http.StatusForbidden, "remote management disabled"
 	}
 	allowRemote := cfg.allowRemote || h.allowRemoteOverride
 	secretHash := cfg.secretHash
@@ -435,7 +446,7 @@ func (h *Handler) authenticateManagementKey(cfg managementAuthConfig, clientIP s
 		if now.Before(ai.blockedUntil) {
 			remaining := ai.blockedUntil.Sub(now).Round(time.Second)
 			h.attemptsMu.Unlock()
-			return false, http.StatusForbidden, fmt.Sprintf("IP banned due to too many failed attempts. Try again in %s", remaining)
+			return false, false, http.StatusForbidden, fmt.Sprintf("IP banned due to too many failed attempts. Try again in %s", remaining)
 		}
 		// Ban expired, reset state
 		ai.blockedUntil = time.Time{}
@@ -444,7 +455,7 @@ func (h *Handler) authenticateManagementKey(cfg managementAuthConfig, clientIP s
 	h.attemptsMu.Unlock()
 
 	if !localClient && !allowRemote {
-		return false, http.StatusForbidden, "remote management disabled"
+		return false, false, http.StatusForbidden, "remote management disabled"
 	}
 
 	fail := func() {
@@ -473,36 +484,45 @@ func (h *Handler) authenticateManagementKey(cfg managementAuthConfig, clientIP s
 	}
 
 	if secretHash == "" && envSecret == "" {
-		return false, http.StatusForbidden, "remote management key not set"
+		return false, false, http.StatusForbidden, "remote management key not set"
 	}
 
 	if provided == "" {
 		fail()
-		return false, http.StatusUnauthorized, "missing management key"
+		return false, false, http.StatusUnauthorized, "missing management key"
+	}
+
+	if acceptDashboard && strings.HasPrefix(provided, DashboardKeyPrefix) {
+		if !verifyDashboardKey(dashboardSigningKey(secretHash, envSecret), provided, now) {
+			fail()
+			return false, false, http.StatusUnauthorized, "invalid or expired dashboard key"
+		}
+		reset()
+		return true, true, 0, ""
 	}
 
 	if localClient {
 		if lp := h.localPassword; lp != "" {
 			if subtle.ConstantTimeCompare([]byte(provided), []byte(lp)) == 1 {
 				reset()
-				return true, 0, ""
+				return true, false, 0, ""
 			}
 		}
 	}
 
 	if envSecret != "" && subtle.ConstantTimeCompare([]byte(provided), []byte(envSecret)) == 1 {
 		reset()
-		return true, 0, ""
+		return true, false, 0, ""
 	}
 
 	if secretHash == "" || !h.authCache.verify(secretHash, provided) {
 		fail()
-		return false, http.StatusUnauthorized, "invalid management key"
+		return false, false, http.StatusUnauthorized, "invalid management key"
 	}
 
 	reset()
 
-	return true, 0, ""
+	return true, false, 0, ""
 }
 
 // persistLocked saves the current in-memory config to disk.

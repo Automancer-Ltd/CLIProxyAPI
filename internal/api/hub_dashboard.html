@@ -139,7 +139,7 @@ code { font-size: .95em; }
 </defs></svg>
 <div id="login" hidden>
   <h1>Hub allowances</h1>
-  <p class="muted">Enter the management key. It stays in this browser.</p>
+  <p class="muted">Enter the management key once. This browser keeps only a dashboard key, which reads allowances and can hold, disable, rename or regroup accounts. It lapses after 30 days unused.</p>
   <form id="login-form">
     <input id="key" type="password" autocomplete="current-password" aria-label="Management key" required>
     <button class="primary">Open</button>
@@ -164,7 +164,12 @@ code { font-size: .95em; }
 </main>
 <script>
 "use strict";
-const KEY = "cpa-hub-management-key";
+// The browser keeps a dashboard key, never the management key (docs/estate-hub.md, "Dashboard keys").
+const KEY = "cpa-hub-dashboard-key";
+// Earlier pages kept the management key itself under this name; the next visit trades it and deletes it.
+const OLD_KEY = "cpa-hub-management-key";
+const RENEW_MS = 6 * 3600000;
+let renewedAt = 0;
 const NAMES = {
   claude: "Claude", codex: "Codex", kimi: "Kimi", xai: "Grok", antigravity: "Antigravity", meta: "Muse", devin: "Devin", gemini: "Gemini",
   commandcode: "CommandCode", "opencode-go": "OpenCode Go", zai: "GLM", deepseek: "DeepSeek", qwencloud: "Qwen Cloud", local: "Local",
@@ -211,6 +216,16 @@ function cadence(minutes, short) {
 }
 function money(b) {
   try { return new Intl.NumberFormat(undefined, { style: "currency", currency: b.currency || "USD" }).format(b.left); } catch { return `${b.left} ${b.currency}`; }
+}
+
+// trade exchanges a management key, or the current dashboard key, for a fresh dashboard key.
+async function trade(key) {
+  const res = await fetch("/v8/management/dashboard/key", { method: "POST", headers: { Authorization: "Bearer " + key } });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json.key) throw Object.assign(new Error(json.error || `HTTP ${res.status}`), { status: res.status });
+  localStorage.setItem(KEY, json.key);
+  localStorage.removeItem(OLD_KEY);
+  renewedAt = Date.now();
 }
 
 async function api(method, path, body) {
@@ -454,6 +469,11 @@ function render() {
 async function load() {
   $("reload").disabled = true;
   try {
+    if (Date.now() - renewedAt > RENEW_MS) {
+      try { await trade(localStorage.getItem(KEY)); } catch (e) {
+        if (e.status === 401) { signOut("This browser's dashboard key has lapsed. Enter the management key again."); throw new Error("unauthorized"); }
+      }
+    }
     data = await api("GET", "/v8/management/credentials/usage");
     $("error").textContent = "";
     render();
@@ -490,6 +510,7 @@ async function act(button) {
 
 function signOut(message) {
   localStorage.removeItem(KEY);
+  localStorage.removeItem(OLD_KEY);
   $("app").hidden = true;
   $("login").hidden = false;
   $("login-error").textContent = message || "";
@@ -501,11 +522,16 @@ function start() {
   load();
 }
 
-$("login-form").addEventListener("submit", (e) => {
+$("login-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  localStorage.setItem(KEY, $("key").value.trim());
+  const key = $("key").value.trim();
   $("key").value = "";
-  start();
+  try {
+    await trade(key);
+    start();
+  } catch (err) {
+    signOut(err.status === 401 ? "That key was refused." : "Could not sign in: " + err.message);
+  }
 });
 $("reload").addEventListener("click", load);
 $("logout").addEventListener("click", () => signOut());
@@ -516,7 +542,14 @@ $("accounts").addEventListener("click", (e) => {
 // Refresh every 30 s while visible, but never under a half-typed name or an open select.
 setInterval(() => { if (!document.hidden && data && !document.activeElement.closest(".actions")) load(); }, 30000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && data) load(); });
-if (localStorage.getItem(KEY)) start(); else signOut();
+const legacy = localStorage.getItem(OLD_KEY);
+if (legacy) {
+  trade(legacy).then(start, (err) => {
+    if (err.status === 401) return signOut("That key was refused.");
+    $("login").hidden = false;
+    $("login-error").textContent = "Could not reach the hub: " + err.message + ". Reload to try again.";
+  });
+} else if (localStorage.getItem(KEY)) start(); else signOut();
 </script>
 </body>
 </html>
