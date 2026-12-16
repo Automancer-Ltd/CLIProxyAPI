@@ -78,9 +78,19 @@ var quotedLogFields = map[string]struct{}{
 	"peer":             {},
 	"state":            {},
 	"reason":           {},
+	"user_agent":       {},
+	"cli_user_agent":   {},
+	"entrypoint":       {},
 }
 
 var pluginPathFieldOrder = []string{"path", "active_path", "retired_path"}
+
+// claudeCodeOnlyFieldOrder is printed for the Claude-Code-only gate's lines, which must
+// name the client they would refuse (upstream.claude.non-claude-code-clients).
+var claudeCodeOnlyFieldOrder = []string{
+	"client_ip", "path", "source_format", "user_agent", "x_app", "entrypoint",
+	"cli_user_agent", "claude_code_beta", "metadata_user_id",
+}
 
 var copilotPlanFieldOrder = []string{
 	"tier", "source", "pattern", "steps", "intent", "decision", "candidate_model", "effective_model",
@@ -134,6 +144,13 @@ func (m *LogFormatter) Format(entry *log.Entry) ([]byte, error) {
 			for _, k := range pluginPathFieldOrder {
 				if v, ok := entry.Data[k]; ok {
 					fields = append(fields, fmt.Sprintf("%s=%v", k, v))
+				}
+			}
+		}
+		if entry.Data["operation"] == "claude_code_only" {
+			for _, k := range claudeCodeOnlyFieldOrder {
+				if v, ok := entry.Data[k]; ok {
+					fields = append(fields, fmt.Sprintf("%s=%s", k, formatLogFieldValue(k, v)))
 				}
 			}
 		}
