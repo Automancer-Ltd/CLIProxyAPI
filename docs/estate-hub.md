@@ -101,6 +101,12 @@ routing:
 `consume-first` also accepts `consumefirst` and `cf`. It is hot-reloaded like the other strategies.
 Everything else (holds, groups, pins) lives in the auth JSON files or the request, not in the config.
 
+Antigravity quota comes from the official `agy usage --json` command. The local CLI serves its signed-in account.
+To read an additional account, sign the official CLI in on a separate trusted SSH host. Under
+`routing.usage-refresh.antigravity-cli-hosts`, map the account's lowercase email to that host's SSH alias.
+The hub uses the host's `~/.local/bin/agy` and checks `agy login --status` before and after each reading.
+It calls each CLI at most once per 15 minutes for usage and reports unavailable when no matching session has a reading.
+
 ## OpenCode Go and the other API-key upstreams
 
 OAuth subscriptions live as credential files under `~/.cli-proxy-api`. API-key subscriptions live

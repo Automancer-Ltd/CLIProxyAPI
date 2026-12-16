@@ -49,6 +49,7 @@ type usageRecord struct {
 	// Source names the reader that produced the windows; Stale marks windows kept
 	// from an earlier read because the latest read failed.
 	Source          string    `json:"source,omitempty"`
+	UsageAccount    string    `json:"usage_account,omitempty"`
 	Stale           bool      `json:"stale,omitempty"`
 	NextPollAt      time.Time `json:"next_poll_at,omitzero"`
 	PollFailures    int       `json:"poll_failures,omitempty"`
@@ -71,6 +72,17 @@ func (s *usageStore) get(id string) usageRecord {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.records[id]
+}
+
+func (s *usageStore) getFor(auth *coreauth.Auth) usageRecord {
+	record := s.get(auth.ID)
+	if strings.EqualFold(auth.Provider, "antigravity") && !record.FetchedAt.IsZero() {
+		if email := agyCredentialEmail(auth); email == "" || record.UsageAccount != email {
+			// Snapshots from the shared CLI reader never established who owned these windows.
+			return usageRecord{}
+		}
+	}
+	return record
 }
 
 func (s *usageStore) set(id string, record usageRecord) {
@@ -144,7 +156,7 @@ func (h *Handler) refreshUsage(ctx context.Context, now time.Time) {
 		if ctx.Err() != nil {
 			return
 		}
-		record := h.usage.get(auth.ID)
+		record := h.usage.getFor(auth)
 		stamp := usageCredentialStamp(auth)
 		disabled := auth.Disabled || auth.Status == coreauth.StatusDisabled
 		if record.CredentialStamp != stamp || (record.WasDisabled && !disabled) {
@@ -238,7 +250,11 @@ func (h *Handler) pollUsage(ctx context.Context, auth *coreauth.Auth, fetch usag
 		return record
 	}
 	if usageKind(auth) == "antigravity" {
-		return pollAntigravityUsage(ctx, auth, record, now)
+		var hosts map[string]string
+		if cfg := h.configSnapshot(); cfg != nil {
+			hosts = cfg.Routing.UsageRefresh.AntigravityCLIHosts
+		}
+		return pollAntigravityUsage(ctx, auth, record, now, hosts)
 	}
 	token, errToken := h.usageToken(ctx, auth)
 	if errToken == nil && token == "" {
@@ -394,7 +410,7 @@ func (h *Handler) saveUsageSnapshot() {
 // Claude/Codex windows from the live quota headers (polled or from traffic),
 // plus the windows and plan from the last poll.
 func (h *Handler) usageEntry(auth *coreauth.Auth) gin.H {
-	record := h.usage.get(auth.ID)
+	record := h.usage.getFor(auth)
 	windows := record.Windows
 	// A Devin poll reads the same windows its executor records, so it replaces them.
 	if coreauth.ProviderSupportsQuotaObservation(auth.Provider) && !(strings.EqualFold(auth.Provider, "devin") && len(record.Windows) > 0) {

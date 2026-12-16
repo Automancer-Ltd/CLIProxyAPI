@@ -30,7 +30,7 @@ const (
 
 var errAgyUsageUnavailable = errors.New("agy usage unavailable")
 
-// agyUsageReader is the single reader: one CLI run serves every Antigravity credential.
+// agyUsageReader caches one official CLI session's quota and the account that produced it.
 type agyUsageReader struct {
 	mu        sync.Mutex
 	run       func(ctx context.Context) ([]byte, error)
@@ -43,25 +43,31 @@ type agyUsageReader struct {
 	lastErr   error
 }
 
-var agyUsage = &agyUsageReader{run: runAgyUsage, account: runAgyAccount, now: time.Now}
+var (
+	agyUsage      = newAgyUsageReader("")
+	agyRemote     sync.Map
+	agySignedInRe = regexp.MustCompile(`Signed in as (\S+@\S+)`)
+	agySSHHostRe  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]*$`)
+)
 
-var agySignedInRe = regexp.MustCompile(`Signed in as (\S+@\S+)`)
-
-// runAgyAccount asks the CLI which account its session belongs to (`agy login --status`).
-func runAgyAccount(ctx context.Context) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, agyUsageTimeout)
-	defer cancel()
-	var out bytes.Buffer
-	cmd := exec.CommandContext(ctx, agyBinary(), "login", "--status")
-	cmd.Stdout = &out
-	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("%w: cannot establish account: %v", errAgyUsageUnavailable, err)
+func newAgyUsageReader(host string) *agyUsageReader {
+	return &agyUsageReader{
+		now: time.Now,
+		run: func(ctx context.Context) ([]byte, error) {
+			return runAgyCommand(ctx, host, "usage", "--json")
+		},
+		account: func(ctx context.Context) (string, error) {
+			out, err := runAgyCommand(ctx, host, "login", "--status")
+			if err != nil {
+				return "", err
+			}
+			m := agySignedInRe.FindStringSubmatch(string(out))
+			if m == nil {
+				return "", fmt.Errorf("%w: cannot establish account", errAgyUsageUnavailable)
+			}
+			return strings.ToLower(m[1]), nil
+		},
 	}
-	m := agySignedInRe.FindStringSubmatch(out.String())
-	if m == nil {
-		return "", fmt.Errorf("%w: cannot establish account", errAgyUsageUnavailable)
-	}
-	return strings.ToLower(strings.TrimSpace(m[1])), nil
 }
 
 // agyCredentialEmail is the account a credential belongs to, lower-cased; empty if unknown.
@@ -104,16 +110,36 @@ func agyBinary() string {
 	return "agy"
 }
 
-func runAgyUsage(ctx context.Context) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, agyUsageTimeout)
-	defer cancel()
+// Only fixed agy arguments reach the remote shell. The operator supplies a trusted SSH host.
+func runAgyCommand(ctx context.Context, host string, args ...string) ([]byte, error) {
 	var out bytes.Buffer
-	cmd := exec.CommandContext(ctx, agyBinary(), "usage", "--json")
+	cmd := exec.CommandContext(ctx, agyBinary(), args...)
+	if host != "" {
+		sshArgs := []string{"-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oConnectTimeout=4", "--", host, `exec "$HOME/.local/bin/agy"`}
+		cmd = exec.CommandContext(ctx, "ssh", append(sshArgs, args...)...)
+	}
 	cmd.Stdout = &out
 	if err := cmd.Run(); err != nil {
 		return nil, fmt.Errorf("%w: %v", errAgyUsageUnavailable, err)
 	}
 	return out.Bytes(), nil
+}
+
+func readAgyUsageFor(ctx context.Context, auth *coreauth.Auth, hosts map[string]string) (usageResult, time.Time, error) {
+	result, at, err := agyUsage.readFor(ctx, auth)
+	if !at.IsZero() {
+		return result, at, err
+	}
+	if email := agyCredentialEmail(auth); email != "" {
+		if host := strings.TrimSpace(hosts[email]); agySSHHostRe.MatchString(host) {
+			reader, ok := agyRemote.Load(host)
+			if !ok {
+				reader, _ = agyRemote.LoadOrStore(host, newAgyUsageReader(host))
+			}
+			return reader.(*agyUsageReader).readFor(ctx, auth)
+		}
+	}
+	return result, at, err
 }
 
 // read returns the cached reading while it is fresh enough, otherwise runs the CLI once.
@@ -133,6 +159,8 @@ func (r *agyUsageReader) readAccount(ctx context.Context) (usageResult, time.Tim
 		return r.cachedAccount(now)
 	}
 	r.attemptAt = now
+	ctx, cancel := context.WithTimeout(ctx, agyUsageTimeout)
+	defer cancel()
 	email := ""
 	var err error
 	if r.account != nil {
@@ -141,6 +169,13 @@ func (r *agyUsageReader) readAccount(ctx context.Context) (usageResult, time.Tim
 	var raw []byte
 	if err == nil {
 		raw, err = r.run(ctx)
+	}
+	if err == nil && r.account != nil {
+		var after string
+		after, err = r.account(ctx)
+		if err == nil && (email == "" || after != email) {
+			err = fmt.Errorf("%w: the CLI account changed during the reading", errAgyUsageUnavailable)
+		}
 	}
 	if err == nil {
 		body := gjson.ParseBytes(raw)
@@ -180,14 +215,16 @@ func (r *agyUsageReader) cached(now time.Time) (usageResult, time.Time, error) {
 // pollAntigravityUsage records one CLI reading on a credential. No token is read and
 // nothing else is tried when the CLI fails: the windows stay as the last good read,
 // marked stale, until they age out and the credential shows no allowance at all.
-func pollAntigravityUsage(ctx context.Context, auth *coreauth.Auth, record usageRecord, now time.Time) usageRecord {
+func pollAntigravityUsage(ctx context.Context, auth *coreauth.Auth, record usageRecord, now time.Time, hosts map[string]string) usageRecord {
 	record.AttemptedAt = now
-	result, readAt, err := agyUsage.readFor(ctx, auth)
+	result, readAt, err := readAgyUsageFor(ctx, auth, hosts)
 	record.Source = agyUsageSource
+	record.UsageAccount = ""
 	if readAt.IsZero() {
-		record.Windows, record.Stale = nil, false
+		record.Plan, record.Windows, record.FetchedAt, record.Stale = "", nil, time.Time{}, false
 	} else {
 		record.Plan, record.Windows, record.FetchedAt = result.plan, result.windows, readAt
+		record.UsageAccount = agyCredentialEmail(auth)
 		record.Stale = err != nil
 	}
 	if err != nil {
