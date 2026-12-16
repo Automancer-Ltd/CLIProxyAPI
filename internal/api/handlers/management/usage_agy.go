@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -39,11 +41,26 @@ type agyUsageReader struct {
 
 var agyUsage = &agyUsageReader{run: runAgyUsage, now: time.Now}
 
+// agyBinary finds Google's installed CLI. Service managers give the hub a short PATH, so the
+// CLI's own install folder under the service user's home is tried when PATH has no agy.
+func agyBinary() string {
+	if p, err := exec.LookPath("agy"); err == nil {
+		return p
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		p := filepath.Join(home, ".local", "bin", "agy")
+		if st, errStat := os.Stat(p); errStat == nil && !st.IsDir() {
+			return p
+		}
+	}
+	return "agy"
+}
+
 func runAgyUsage(ctx context.Context) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, agyUsageTimeout)
 	defer cancel()
 	var out bytes.Buffer
-	cmd := exec.CommandContext(ctx, "agy", "usage", "--json")
+	cmd := exec.CommandContext(ctx, agyBinary(), "usage", "--json")
 	cmd.Stdout = &out
 	if err := cmd.Run(); err != nil {
 		return nil, fmt.Errorf("%w: %v", errAgyUsageUnavailable, err)
