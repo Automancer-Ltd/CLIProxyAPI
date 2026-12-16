@@ -43,9 +43,13 @@ type usageRecord struct {
 	Balance      *usageBalance          `json:"balance,omitempty"`
 	BankedResets []usageCredit          `json:"banked_resets,omitempty"`
 	// FetchedAt is the last successful poll; AttemptedAt the last try.
-	FetchedAt       time.Time `json:"fetched_at,omitzero"`
-	AttemptedAt     time.Time `json:"attempted_at,omitzero"`
-	Error           string    `json:"error,omitempty"`
+	FetchedAt   time.Time `json:"fetched_at,omitzero"`
+	AttemptedAt time.Time `json:"attempted_at,omitzero"`
+	Error       string    `json:"error,omitempty"`
+	// Source names the reader that produced the windows; Stale marks windows kept
+	// from an earlier read because the latest read failed.
+	Source          string    `json:"source,omitempty"`
+	Stale           bool      `json:"stale,omitempty"`
 	NextPollAt      time.Time `json:"next_poll_at,omitzero"`
 	PollFailures    int       `json:"poll_failures,omitempty"`
 	PollStopped     bool      `json:"poll_stopped,omitempty"`
@@ -233,6 +237,9 @@ func (h *Handler) pollUsage(ctx context.Context, auth *coreauth.Auth, fetch usag
 		record.Plan, record.Windows, record.FetchedAt, record.Error = result.plan, result.windows, now, ""
 		return record
 	}
+	if usageKind(auth) == "antigravity" {
+		return pollAntigravityUsage(ctx, auth, record, now)
+	}
 	token, errToken := h.usageToken(ctx, auth)
 	if errToken == nil && token == "" {
 		errToken = errors.New("no token on the credential")
@@ -403,6 +410,9 @@ func (h *Handler) usageEntry(auth *coreauth.Auth) gin.H {
 	if !record.FetchedAt.IsZero() {
 		entry["fetched_at"] = record.FetchedAt
 		entry["poll_age_seconds"] = max(0, time.Since(record.FetchedAt).Seconds())
+	}
+	if record.Source != "" {
+		entry["source"], entry["stale"] = record.Source, record.Stale
 	}
 	if record.Error != "" {
 		entry["error"] = record.Error
