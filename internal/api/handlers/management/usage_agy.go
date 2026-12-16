@@ -8,10 +8,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
 	gjson "github.com/MoeForge/moego/ojson"
+	"github.com/MoeForge/moego/regexp"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
@@ -32,14 +34,60 @@ var errAgyUsageUnavailable = errors.New("agy usage unavailable")
 type agyUsageReader struct {
 	mu        sync.Mutex
 	run       func(ctx context.Context) ([]byte, error)
+	account   func(ctx context.Context) (string, error) // email of the CLI's signed-in account
 	now       func() time.Time
 	result    usageResult
+	email     string // the account that produced result
 	readAt    time.Time
 	attemptAt time.Time
 	lastErr   error
 }
 
-var agyUsage = &agyUsageReader{run: runAgyUsage, now: time.Now}
+var agyUsage = &agyUsageReader{run: runAgyUsage, account: runAgyAccount, now: time.Now}
+
+var agySignedInRe = regexp.MustCompile(`Signed in as (\S+@\S+)`)
+
+// runAgyAccount asks the CLI which account its session belongs to (`agy login --status`).
+func runAgyAccount(ctx context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, agyUsageTimeout)
+	defer cancel()
+	var out bytes.Buffer
+	cmd := exec.CommandContext(ctx, agyBinary(), "login", "--status")
+	cmd.Stdout = &out
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("%w: cannot establish account: %v", errAgyUsageUnavailable, err)
+	}
+	m := agySignedInRe.FindStringSubmatch(out.String())
+	if m == nil {
+		return "", fmt.Errorf("%w: cannot establish account", errAgyUsageUnavailable)
+	}
+	return strings.ToLower(strings.TrimSpace(m[1])), nil
+}
+
+// agyCredentialEmail is the account a credential belongs to, lower-cased; empty if unknown.
+func agyCredentialEmail(auth *coreauth.Auth) string {
+	if auth == nil {
+		return ""
+	}
+	if v, ok := auth.Metadata["email"].(string); ok && strings.TrimSpace(v) != "" {
+		return strings.ToLower(strings.TrimSpace(v))
+	}
+	return strings.ToLower(strings.TrimSpace(auth.Attributes["email"]))
+}
+
+// readFor returns the CLI reading only when the CLI's signed-in account is this credential's
+// account. Otherwise there is no reading: one account's quota is never shown for another.
+func (r *agyUsageReader) readFor(ctx context.Context, auth *coreauth.Auth) (usageResult, time.Time, error) {
+	result, readAt, email, err := r.readAccount(ctx)
+	want := agyCredentialEmail(auth)
+	if readAt.IsZero() {
+		return result, readAt, err
+	}
+	if want == "" || email == "" || want != email {
+		return usageResult{}, time.Time{}, fmt.Errorf("%w: the CLI is signed in as a different account than this credential", errAgyUsageUnavailable)
+	}
+	return result, readAt, err
+}
 
 // agyBinary finds Google's installed CLI. Service managers give the hub a short PATH, so the
 // CLI's own install folder under the service user's home is tried when PATH has no agy.
@@ -73,14 +121,27 @@ func runAgyUsage(ctx context.Context) ([]byte, error) {
 // together with the error, so the caller marks it stale. A failed run is not retried
 // before agyUsageFloor either.
 func (r *agyUsageReader) read(ctx context.Context) (usageResult, time.Time, error) {
+	res, at, _, err := r.readAccount(ctx)
+	return res, at, err
+}
+
+func (r *agyUsageReader) readAccount(ctx context.Context) (usageResult, time.Time, string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := r.now()
 	if !r.attemptAt.IsZero() && now.Sub(r.attemptAt) < agyUsageFloor {
-		return r.cached(now)
+		return r.cachedAccount(now)
 	}
 	r.attemptAt = now
-	raw, err := r.run(ctx)
+	email := ""
+	var err error
+	if r.account != nil {
+		email, err = r.account(ctx)
+	}
+	var raw []byte
+	if err == nil {
+		raw, err = r.run(ctx)
+	}
 	if err == nil {
 		body := gjson.ParseBytes(raw)
 		switch res := parseAntigravityUsage(body); {
@@ -89,13 +150,21 @@ func (r *agyUsageReader) read(ctx context.Context) (usageResult, time.Time, erro
 		case len(res.windows) == 0:
 			err = fmt.Errorf("%w: no allowance windows", errAgyUsageUnavailable)
 		default:
-			r.result, r.readAt, r.lastErr = res, now, nil
+			r.result, r.email, r.readAt, r.lastErr = res, email, now, nil
 		}
 	}
 	if err != nil {
 		r.lastErr = err
 	}
-	return r.cached(now)
+	return r.cachedAccount(now)
+}
+
+func (r *agyUsageReader) cachedAccount(now time.Time) (usageResult, time.Time, string, error) {
+	res, at, err := r.cached(now)
+	if at.IsZero() {
+		return res, at, "", err
+	}
+	return res, at, r.email, err
 }
 
 func (r *agyUsageReader) cached(now time.Time) (usageResult, time.Time, error) {
@@ -113,7 +182,7 @@ func (r *agyUsageReader) cached(now time.Time) (usageResult, time.Time, error) {
 // marked stale, until they age out and the credential shows no allowance at all.
 func pollAntigravityUsage(ctx context.Context, auth *coreauth.Auth, record usageRecord, now time.Time) usageRecord {
 	record.AttemptedAt = now
-	result, readAt, err := agyUsage.read(ctx)
+	result, readAt, err := agyUsage.readFor(ctx, auth)
 	record.Source = agyUsageSource
 	if readAt.IsZero() {
 		record.Windows, record.Stale = nil, false
