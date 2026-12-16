@@ -766,6 +766,15 @@ t39211 (23 Dec).
 - **Rollback:** move those files back (`mv -n retired-t39210-*/* .`), or for m6 restore a
   `config.yaml.pre-hub-apply-*` backup through `hub-apply.py config`. m6's old backups keep the dead keys; they are
   rollback evidence, not routes.
+- **Client model lists (t39208):** harnesses do not read the hub's catalogue. Each host keeps its own hand-written list
+  of hub ids, and nothing regenerates it, so removing a hub group leaves dead client aliases that fail with HTTP 400.
+  The lists are in `~/.config/opencode/opencode.json` (`.jsonc` on auto-vps), `~/.omp/agent/models.json` and
+  `models.yml`, `~/.pi/agent/models.json`, and on auto-vps T3's `~/.config/t3-hub/{opencode,pi}/` and the
+  `hiddenModels` lists in `~/.t3/userdata/settings.json`. They exist on m6, omarchy, mbp, auto-vps and WasNewPC. On
+  16 Dec, t39208 removed `commandcode/deepseek-v4.1-flash` and `commandcode/glm-5.3-flash` from 15 of those files,
+  with a `.bak-t39208-20261216T170153Z` copy beside each one. WasNewPC was offline, and t39230 covers it. T3
+  rebuilds `~/.t3/caches/pi-hub.json` from its config on its own 5-minute provider refresh, with no restart. When a
+  group is retired, prune these lists in the same change.
 - **For t39211 (Mistral, 23 Dec):** edit a staged copy of m6's `config.yaml`, run
   `hub-apply.py config <staged> <ids that must remain> --dry-run`, then the real run. Standbys pick it up on the next
   mirror pass; confirm `mirror-current/config.yaml` on auto-bee and auto-vps lost the group.
