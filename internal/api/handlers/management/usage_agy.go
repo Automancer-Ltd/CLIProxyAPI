@@ -1,0 +1,116 @@
+package management
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os/exec"
+	"sync"
+	"time"
+
+	gjson "github.com/MoeForge/moego/ojson"
+	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
+)
+
+// Antigravity allowance monitoring reads Google's own signed-in `agy usage --json`
+// and nothing else (t39245, owner choice B, 16 Dec 2026). The router never reads
+// the credential's token for it and never calls a quota endpoint; when the CLI is
+// missing, signed out or slow the reading is reported stale or unavailable.
+const (
+	agyUsageSource  = "agy usage --json"
+	agyUsageFloor   = 15 * time.Minute // conservative cadence: one CLI read at most this often
+	agyUsageTimeout = 30 * time.Second
+	agyUsageMaxAge  = time.Hour // a cached reading older than this is unavailable, not stale
+)
+
+var errAgyUsageUnavailable = errors.New("agy usage unavailable")
+
+// agyUsageReader is the single reader: one CLI run serves every Antigravity credential.
+type agyUsageReader struct {
+	mu        sync.Mutex
+	run       func(ctx context.Context) ([]byte, error)
+	now       func() time.Time
+	result    usageResult
+	readAt    time.Time
+	attemptAt time.Time
+	lastErr   error
+}
+
+var agyUsage = &agyUsageReader{run: runAgyUsage, now: time.Now}
+
+func runAgyUsage(ctx context.Context) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, agyUsageTimeout)
+	defer cancel()
+	var out bytes.Buffer
+	cmd := exec.CommandContext(ctx, "agy", "usage", "--json")
+	cmd.Stdout = &out
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("%w: %v", errAgyUsageUnavailable, err)
+	}
+	return out.Bytes(), nil
+}
+
+// read returns the cached reading while it is fresh enough, otherwise runs the CLI once.
+// On failure it returns the last good reading only while younger than agyUsageMaxAge,
+// together with the error, so the caller marks it stale. A failed run is not retried
+// before agyUsageFloor either.
+func (r *agyUsageReader) read(ctx context.Context) (usageResult, time.Time, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := r.now()
+	if !r.attemptAt.IsZero() && now.Sub(r.attemptAt) < agyUsageFloor {
+		return r.cached(now)
+	}
+	r.attemptAt = now
+	raw, err := r.run(ctx)
+	if err == nil {
+		body := gjson.ParseBytes(raw)
+		switch res := parseAntigravityUsage(body); {
+		case !gjson.ValidBytes(raw) || !body.Get("command.data.groups").Exists():
+			err = fmt.Errorf("%w: no allowance in output (signed out?)", errAgyUsageUnavailable)
+		case len(res.windows) == 0:
+			err = fmt.Errorf("%w: no allowance windows", errAgyUsageUnavailable)
+		default:
+			r.result, r.readAt, r.lastErr = res, now, nil
+		}
+	}
+	if err != nil {
+		r.lastErr = err
+	}
+	return r.cached(now)
+}
+
+func (r *agyUsageReader) cached(now time.Time) (usageResult, time.Time, error) {
+	if r.readAt.IsZero() || now.Sub(r.readAt) > agyUsageMaxAge {
+		if r.lastErr == nil {
+			return usageResult{}, time.Time{}, errAgyUsageUnavailable
+		}
+		return usageResult{}, time.Time{}, r.lastErr
+	}
+	return r.result, r.readAt, r.lastErr
+}
+
+// pollAntigravityUsage records one CLI reading on a credential. No token is read and
+// nothing else is tried when the CLI fails: the windows stay as the last good read,
+// marked stale, until they age out and the credential shows no allowance at all.
+func pollAntigravityUsage(ctx context.Context, auth *coreauth.Auth, record usageRecord, now time.Time) usageRecord {
+	record.AttemptedAt = now
+	result, readAt, err := agyUsage.read(ctx)
+	record.Source = agyUsageSource
+	if readAt.IsZero() {
+		record.Windows, record.Stale = nil, false
+	} else {
+		record.Plan, record.Windows, record.FetchedAt = result.plan, result.windows, readAt
+		record.Stale = err != nil
+	}
+	if err != nil {
+		record.Error = err.Error()
+		record.PollFailures++
+		record.NextPollAt = now.Add(agyUsageFloor)
+		return record
+	}
+	record.PollFailures, record.PollStopped, record.Error = 0, false, ""
+	record.CredentialStamp = usageCredentialStamp(auth)
+	return record
+}
