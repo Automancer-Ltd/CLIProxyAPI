@@ -493,19 +493,54 @@ routing:
 ## Dashboard
 
 The hub serves its own dashboard at **`/hub`** (for example
-`https://<hub>:8317/hub`). It asks for the management key once and keeps it in the browser's local
-storage, as the stock panel does. It is one HTML file embedded in the binary, with no build step,
-and it is turned off with the stock panel (`management.disable-control-panel: true`) or when the
-management API is off.
+`https://<hub>:8317/hub`). It asks for the management key once, trades it for a **dashboard key**
+and keeps only that in the browser's local storage (below). It is one HTML file embedded in the
+binary, with no build step, and it is turned off with the stock panel
+(`management.disable-control-panel: true`) or when the management API is off.
 
-That key can read and replace every stored credential, so the page is served under a strict
-Content-Security-Policy (t38202): only its one inline `<script>` runs, allowed by a SHA-256 hash the
-server computes from the embedded file at start; it may fetch only from the hub itself
-(`connect-src 'self'`); and no other site may frame it (`frame-ancestors 'none'`, `X-Frame-Options:
-DENY`). Markup that slips into the page (an account name that escapes `esc()`, say) cannot run code
-or send the key elsewhere. Keep the page to one `<script>` block with listeners attached in it:
-an inline `on...=` handler or a second script block is blocked by the browser, and
-`go test ./internal/api -run TestHubDashboardContentSecurityPolicy` fails on either.
+### Dashboard keys
+
+The management key can download every stored credential (OAuth refresh tokens included) and rewrite
+the config, so the browser never keeps it (t39091). On sign-in the page sends it once to
+`POST /v8/management/dashboard/key` and stores the dashboard key that comes back. A dashboard key
+reaches exactly the four calls the page makes, and every other management route answers 403:
+
+| Call | Body fields a dashboard key may send |
+| --- | --- |
+| `GET /v8/management/credentials/usage` | (none) |
+| `PATCH /v8/management/credentials/fields` | `name`, `hold_until`, `note`, `group` |
+| `PATCH /v8/management/credentials/status` | `name`, `disabled` |
+| `POST /v8/management/dashboard/key` (renew) | (none) |
+
+So it can read allowances and hold, release, disable, enable, rename or regroup an account, but it
+cannot download or list credentials, read the config or logs, set a proxy, priority, pin or
+`allow_credits`, or reach any `/v0` or plugin route. `go test ./internal/api -run
+TestHubDashboardKeyReachesOnlyDashboardCalls` walks every registered management route (194 on
+16 Dec 2026) and fails if a dashboard key reaches any other; add a route to `dashboardRoutes` in
+`internal/api/handlers/management/dashboard_token.go` only for a call the page itself makes.
+
+- **Form.** `cpad1.<expiry and nonce>.<HMAC-SHA256>`, signed with a key derived from the stored
+  (bcrypt-hashed) management key, or `MANAGEMENT_PASSWORD` when no key is configured. The hub stores
+  nothing, so keys survive restarts and releases. The non-HTTP management check (the Redis queue
+  protocol) refuses them.
+- **Lifetime.** 30 days from the last renewal. The page renews its key whenever it opens and every
+  6 hours while open, so it lapses only after 30 days unused; then the page asks for the management key again.
+- **Sign every dashboard out:** change the management key. Every dashboard key stops working at
+  once. Keep the key hashed in the config file (the hub writes it hashed at start); a plaintext key
+  that cannot be written back is re-hashed on every load, which also signs dashboards out.
+- **Earlier browsers.** A page that stored the management key before this change trades it for a
+  dashboard key on its next visit and deletes it.
+- **Rollback.** Releasing the previous binary restores the old page, which asks for the management
+  key again; nothing on disk changes.
+
+The page is also served under a strict Content-Security-Policy (t38202): only its one inline
+`<script>` runs, allowed by a SHA-256 hash the server computes from the embedded file at start; it
+may fetch only from the hub itself (`connect-src 'self'`); and no other site may frame it
+(`frame-ancestors 'none'`, `X-Frame-Options: DENY`). Markup that slips into the page (an account
+name that escapes `esc()`, say) cannot run code or send the key elsewhere. Keep the page to one
+`<script>` block with listeners attached in it: an inline `on...=` handler or a second script block
+is blocked by the browser, and `go test ./internal/api -run TestHubDashboardContentSecurityPolicy`
+fails on either.
 
 The page is one list, phone first, in the order consume-first spends (Waseem, 28 Oct 2026: "one
 table, shown graphically, with proper logos for each service, showing a bar, allowance left, in
