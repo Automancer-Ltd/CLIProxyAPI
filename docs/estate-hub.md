@@ -138,12 +138,10 @@ with a provider name: `opencode run -m <provider>/<id>` splits at the slash, so 
 slash-free. The `opencode-go` models spend the OpenCode Go plan's own allowance; `beam-free` is
 free and mechanical-only in the routing table.
 
-The Qwen Cloud token plan (Individual) is the `qwencloud` group (Waseem, 11 Nov 2026, t18635): `base-url:
-https://token-plan.maas.qwencloudapi.com/compatible-mode/v1`, one `sk-sp-` key (BWS
-`AUT_QWENCLOUD_TOKEN_PLAN_API_KEY`), and only `deepseek-v4.1-flash-1017`, served under the same id for dsh lanes.
-The plan is a monthly Credits pot with no usage API (its figures are only on the Qwen Cloud console), so the
-refresher does not poll it and `/hub` shows it with no bar; when the pot is spent it answers `429
-insufficient_quota`. It sits outside the `deepseek-v4.1-flash` pool on purpose: nothing else spends it.
+The Qwen Cloud token plan (the `qwencloud` group, `deepseek-v4.1-flash-1017`), the CommandCode plan and the Z.AI
+GLM Coding Plan are all retired (Waseem, 16 Dec 2026, t39210). None has a group in m6's config, in the
+auto-bee or auto-vps standby mirrors, or in the usage refresher; see [Retired subscriptions](#retired-subscriptions-t39210).
+Qwen models that remain are the independent local ones (`local/qwen3.8-27b`, `local/qwen3.8-flash-next`).
 
 **Gemini 4 routes** (Waseem, 18 Nov 2026, t20570). Argon is retired outright: `oauth.excluded-models.antigravity`
 on m6 lists `gemini-4-argon*`, and every Argon alias is gone. Carbon is the premium route (high), Neon the medium
@@ -437,7 +435,7 @@ endpoint for accounts that are idle, and keeps the last reading across restarts:
 routing:
   usage-refresh:
     interval: "10m"   # empty or 0 turns it off (the default)
-    providers: []     # claude, codex, kimi, xai, antigravity, meta, deepseek, commandcode, zai,
+    providers: []     # claude, codex, kimi, xai, antigravity, meta, deepseek,
                       # opencode-go; empty means all of them
 ```
 
@@ -447,9 +445,9 @@ routing:
   also polled for visibility; polling never enables them for requests. Muse is polled at most every
   three hours whatever the interval: Meta locks out a login that is polled often.
 - API keys from the config file (`openai-compatibility`) are polled when their `base-url` points at
-  a service with a usage endpoint: `api.deepseek.com` (`deepseek`), `*.commandcode.ai`
-  (`commandcode`), `api.z.ai` or `open.bigmodel.cn` (`zai`, the GLM coding plan) and
-  `opencode.ai/zen/go` (`opencode-go`). The name given to the entry does not matter. Any other API
+  a service with a usage endpoint: `api.deepseek.com` (`deepseek`),
+  `opencode.ai/zen/go` (`opencode-go`) and `api.mistral.ai` (`mistral`). CommandCode, Z.AI and Qwen Cloud hosts
+  have no probe (retired, t39210). The name given to the entry does not matter. Any other API
   key, including Claude, Codex and Gemini keys, is not polled.
 - A failed poll is retried after `interval`, not sooner. The dashboard shows the error.
 - A Claude or Codex login whose usage read is refused with HTTP 401 is refreshed once and read again:
@@ -485,8 +483,6 @@ routing:
 | Devin | `POST server.codeium.com/exa.seat_management_pb.SeatManagementService/GetUserStatus` with the CLI login's session token (the call the Devin executor makes; CodexBar instead reads app.devin.ai with a browser session) | plan; daily and weekly remaining percent and resets. These replace the windows the executor records |
 | Muse (`meta`) | `POST api.meta.ai/muse-code/key` with the device (`dca:`) token in the Authorization header, an empty body, `x-api-version: 1.0.0` and the current Muse user agent | tier name; short window and weekly used percent and resets, from `subs_usage`. The key this call mints is discarded. A body that repeats the token, or the old `muse-code/1.0.2` user agent, returns the plan with `subs_usage` left out (t29199) |
 | DeepSeek (API key) | `GET api.deepseek.com/user/balance` | prepaid balance and its currency |
-| CommandCode (API key) | `GET api.commandcode.ai/alpha/billing/credits` and `/alpha/billing/subscriptions` | 5-hour and weekly caps; USD left in the monthly grant, the grant's size (from the plan when the reply omits it) and the period end |
-| GLM coding plan (`zai`, API key) | `GET <api.z.ai or open.bigmodel.cn>/api/monitor/usage/quota/limit` | plan; 5-hour and weekly token windows; the monthly count of web search and reader calls ("MCP") |
 | OpenCode Go (API key) | `GET opencode.ai/zen/go/v1/usage` | rolling 5-hour, weekly and monthly used percent and resets |
 | Mistral (API key) | `GET api.mistral.ai/v1/billing/budget` | the monthly API credit's used percent and reset, from `api_budget` (or the top-level figures when it is absent). `vibe_budget` beside it is the separate Vibe Code allowance the hub's API calls do not spend, so it is not the reading |
 
@@ -740,7 +736,7 @@ config-file API keys (`source: "config"`), each with `cooldowns` and `usage`.
 - `usage`: `windows` (each `used_percent`, `window_minutes`, `reset_at`, and a `label` for
   extra windows), `plan`, `fetched_at` and the last poll `error`. Claude and Codex main windows
   come from the live quota headers; the rest from the last refresher poll. `balance` (`left`,
-  `total` when known, `currency`) for DeepSeek and CommandCode, and for a Codex account that
+  `total` when known, `currency`) for DeepSeek, and for a Codex account that
   holds credits (`currency: "credits"`); `banked_resets` (each `expires_at`, and a `label` for Claude) for Codex and Claude
 
 `consume_first.reset_at` is the account's main-window reset (a window with no future reset counts as
@@ -749,3 +745,27 @@ means a window at or above 98% with a future reset. The router's own order withi
 is the shared pace law (Waseem, 1 Dec 2026, t30845; the Tracker's `mainWindow` and `betterReading`):
 not `spent`, then a known main window, then under pace (used is 0, or below the share of the window
 already gone) before on or over pace, then soonest main reset, then least used, then `id`.
+
+## Retired subscriptions (t39210)
+
+CommandCode, the Z.AI GLM Coding Plan (`zai`) and the Qwen Cloud token plan (`qwencloud`) ended and were retired on
+16 Dec 2026 (Waseem, optchat:208907). `qwencloud` left m6's config between 13 Dec 00:29Z and 14 Dec 19:55Z (the backups either side of that span differ) and
+`zai` on 15 Dec 21:01Z (hub-apply run `20261215T210157Z-77700`); no CommandCode group remained in any kept backup. Independent models stay:
+`opencode-go` (including its `glm-5.3` and `glm-5.3-flash`), `local/qwen3.8-*`, Devin's `devin/*` ids. Mistral stays until
+t39211 (23 Dec).
+
+- **Source of truth:** m6 `~/.local/hub/config.yaml`, changed only through `hub-apply.py config` (backup and automatic
+  rollback). The standbys hold no config of their own in native mode: `~/.local/hub-standby/mirror-current/config.yaml`
+  is a rsync copy of m6's, so a sync after a retirement carries the removal. Nothing restores an old config; a restore
+  is always the `config.yaml.pre-hub-apply-<stamp>` backup that run wrote.
+- **Code:** the usage refresher no longer maps `commandcode.ai`, `api.z.ai` or `open.bigmodel.cn` hosts to a probe, and
+  the parsers are deleted. A leftover config group for those hosts is therefore never polled, and
+  `TestUsageKindMatchesAPIKeysByBaseURL` asserts it. `/hub` no longer carries their logos or names.
+- **Stale files:** auto-vps `~/.local/hub-standby/` still held ten pre-native `config*.yaml` copies (9 Nov) with a
+  `zai` group; no unit reads them. They moved, not deleted, to `retired-t39210-20261216T165446Z/` (mode 700).
+- **Rollback:** move those files back (`mv -n retired-t39210-*/* .`), or for m6 restore a
+  `config.yaml.pre-hub-apply-*` backup through `hub-apply.py config`. m6's old backups keep the dead keys; they are
+  rollback evidence, not routes.
+- **For t39211 (Mistral, 23 Dec):** edit a staged copy of m6's `config.yaml`, run
+  `hub-apply.py config <staged> <ids that must remain> --dry-run`, then the real run. Standbys pick it up on the next
+  mirror pass; confirm `mirror-current/config.yaml` on auto-bee and auto-vps lost the group.
