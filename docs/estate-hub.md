@@ -490,7 +490,6 @@ routing:
 | Muse (`meta`) | `POST api.meta.ai/muse-code/key` with the device (`dca:`) token in the Authorization header, an empty body, `x-api-version: 1.0.0` and the current Muse user agent | tier name; short window and weekly used percent and resets, from `subs_usage`. The key this call mints is discarded. A body that repeats the token, or the old `muse-code/1.0.2` user agent, returns the plan with `subs_usage` left out (t29199) |
 | DeepSeek (API key) | `GET api.deepseek.com/user/balance` | prepaid balance and its currency |
 | OpenCode Go (API key) | `GET opencode.ai/zen/go/v1/usage` | rolling 5-hour, weekly and monthly used percent and resets |
-| Mistral (API key) | `GET api.mistral.ai/v1/billing/budget` | the monthly API credit's used percent and reset, from `api_budget` (or the top-level figures when it is absent). `vibe_budget` beside it is the separate Vibe Code allowance the hub's API calls do not spend, so it is not the reading |
 
 ## Dashboard
 
