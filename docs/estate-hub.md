@@ -591,6 +591,33 @@ Clear it with `"hold_until": null` (or any time in the past). The value must be 
 that does not parse is ignored. For an open-ended hold use the existing `disabled` flag
 (`PATCH /v8/management/credentials/status` with `{"name": "...", "disabled": true}`).
 
+### Management panel pin
+
+Upstream's own panel (`/management.html`, from router-for-me/Cli-Proxy-API-Management-Center) runs
+with the full management key. Until t39899 the hub installed every new upstream release within
+minutes and without review: seven between 24 Nov and 16 Dec 2026. A compromised release would have
+run with that key on any browser that opened it.
+
+The hub now serves one reviewed release, pinned in
+`internal/managementasset/updater.go` (`PinnedPanelTag`, `PinnedPanelSHA256`; v1.29.8 since
+17 Dec 2026):
+
+- It serves `management.html` only when the file's SHA-256 is the pin. A missing or different file
+  is replaced from the pinned tag's release asset (`releases/download/<tag>/management.html` in
+  `management.panel-github-repository`). If that download does not match, the page answers 503 and
+  the hub log names both hashes. The unverified fallback download (`cpamc.router-for.me`) is gone.
+- The periodic updater only puts the pinned file back. It makes no network call while the file
+  matches.
+- The page carries a Content-Security-Policy. Only its own inline script runs (by hash), it can
+  fetch and open sockets only to this hub, it loads nothing from other sites, and it cannot be
+  framed. So an injected script cannot send the key or a credential elsewhere. This also means the
+  panel manages only the hub that serves it.
+
+To adopt a newer panel, open a pull request that moves the tag and its SHA-256 (the release's
+asset `digest` from `gh api repos/router-for-me/Cli-Proxy-API-Management-Center/releases/tags/<tag>`).
+Before merging, load it on a test hub and check that the console shows no Content-Security-Policy
+violations. If you roll back to a hub built before t39899, upstream auto-updates come back.
+
 ## Paid-credits guard
 
 Once an included window is used up, the provider keeps answering if the account can pay: a Codex

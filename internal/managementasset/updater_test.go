@@ -1,82 +1,76 @@
 package managementasset
 
 import (
-	"io"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/http/httptest"
-	"strings"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 )
 
-type githubAssetTransport func(*http.Request) (*http.Response, error)
+func sha256Hex(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
 
-func (f githubAssetTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
-
-func TestFetchLatestAssetSetsGitHubAuthorization(t *testing.T) {
-	t.Setenv("GITHUB_TOKEN", "asset-token")
-	t.Setenv("GITSTORE_GIT_TOKEN", "")
-	t.Setenv("GITSTORE_GIT_URL", "")
-
-	var authorization string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		authorization = req.Header.Get("Authorization")
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"assets":[{"name":"management.html","browser_download_url":"https://example.com/management.html","digest":"sha256:abc123"}]}`))
+// TestEnsurePinnedInstallsOnlyThePinnedPanel proves the hub writes a downloaded
+// panel only when its SHA-256 is the pin, so a changed upstream release (or a
+// compromised one) never reaches disk.
+func TestEnsurePinnedInstallsOnlyThePinnedPanel(t *testing.T) {
+	pinnedPage := []byte("<html>pinned panel</html>")
+	served := []byte("<html>new upstream release</html>")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(served)
 	}))
 	defer server.Close()
+	defer SetPinnedPanelForTest(sha256Hex(pinnedPage), server.URL)()
 
-	asset, remoteHash, err := fetchLatestAsset(t.Context(), server.Client(), server.URL)
-	if err != nil {
-		t.Fatalf("fetchLatestAsset() error = %v", err)
+	dir := t.TempDir()
+	local := filepath.Join(dir, managementAssetName)
+	reviewed := []byte("<html>older reviewed copy</html>")
+	if err := os.WriteFile(local, reviewed, 0o644); err != nil {
+		t.Fatal(err)
 	}
-	if authorization != "" {
-		t.Fatal("token leaked to non-GitHub release URL")
+	if EnsurePinnedManagementHTML(t.Context(), dir, "", "") {
+		t.Fatal("unpinned download reported as installed")
 	}
-	client := &http.Client{Transport: githubAssetTransport(func(req *http.Request) (*http.Response, error) {
-		if req.Header.Get("Authorization") != "Bearer asset-token" {
-			t.Fatal("GitHub API token missing")
-		}
-		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"assets":[{"name":"management.html","digest":"sha256:abc123"}]}`))}, nil
-	})}
-	if _, _, errGitHub := fetchLatestAsset(t.Context(), client, "https://api.github.com/repos/owner/repo/releases/latest"); errGitHub != nil {
-		t.Fatal(errGitHub)
+	if got, _ := os.ReadFile(local); string(got) != string(reviewed) {
+		t.Fatalf("unpinned download replaced the local panel: %q", got)
 	}
-	if asset == nil || asset.Name != managementAssetName {
-		t.Fatalf("asset = %#v, want %q", asset, managementAssetName)
+	if _, err := LoadPinnedPanel(local); !errors.Is(err, ErrPanelNotPinned) {
+		t.Fatalf("LoadPinnedPanel(unpinned) error = %v, want ErrPanelNotPinned", err)
 	}
-	if remoteHash != "abc123" {
-		t.Fatalf("remoteHash = %q, want %q", remoteHash, "abc123")
+
+	served = pinnedPage
+	defer SetPinnedPanelForTest(sha256Hex(pinnedPage), server.URL)() // reset the sync throttle
+	if !EnsurePinnedManagementHTML(t.Context(), dir, "", "") {
+		t.Fatal("pinned download not installed")
+	}
+	data, err := LoadPinnedPanel(local)
+	if err != nil || string(data) != string(pinnedPage) {
+		t.Fatalf("LoadPinnedPanel() = %q, %v", data, err)
 	}
 }
 
-func TestFetchLatestAssetOmitsAuthorizationWithoutToken(t *testing.T) {
-	t.Setenv("GITHUB_TOKEN", "")
-	t.Setenv("github_token", "")
-	t.Setenv("GITSTORE_GIT_TOKEN", "")
-	t.Setenv("GITSTORE_GIT_URL", "")
-
-	var authorization string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		authorization = req.Header.Get("Authorization")
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"assets":[{"name":"management.html","browser_download_url":"https://example.com/management.html","digest":"sha256:abc123"}]}`))
-	}))
-	defer server.Close()
-
-	asset, remoteHash, err := fetchLatestAsset(t.Context(), server.Client(), server.URL)
-	if err != nil {
-		t.Fatalf("fetchLatestAsset() error = %v", err)
+func TestResolvePinnedDownloadURL(t *testing.T) {
+	want := func(repo string) string {
+		return "https://github.com/" + repo + "/releases/download/" + PinnedPanelTag + "/management.html"
 	}
-	if authorization != "" {
-		t.Fatalf("Authorization = %q, want empty", authorization)
-	}
-	if asset == nil || asset.Name != managementAssetName {
-		t.Fatalf("asset = %#v, want %q", asset, managementAssetName)
-	}
-	if remoteHash != "abc123" {
-		t.Fatalf("remoteHash = %q, want %q", remoteHash, "abc123")
+	for in, out := range map[string]string{
+		"":                                   want("router-for-me/Cli-Proxy-API-Management-Center"),
+		"https://github.com/owner/panel.git": want("owner/panel"),
+		"https://api.github.com/repos/owner/panel": want("owner/panel"),
+		"https://cpamc.router-for.me/":             want("router-for-me/Cli-Proxy-API-Management-Center"),
+		config.DefaultPanelGitHubRepository + "/":  want("router-for-me/Cli-Proxy-API-Management-Center"),
+	} {
+		if got := resolvePinnedDownloadURL(in); got != out {
+			t.Errorf("resolvePinnedDownloadURL(%q) = %q, want %q", in, got, out)
+		}
 	}
 }
 

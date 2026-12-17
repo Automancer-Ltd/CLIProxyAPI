@@ -16,9 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/MoeForge/moego/json"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/githubauth"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/httpfetch"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	sdkconfig "github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
@@ -27,13 +25,29 @@ import (
 )
 
 const (
-	defaultManagementReleaseURL  = "https://api.github.com/repos/router-for-me/Cli-Proxy-API-Management-Center/releases/latest"
-	defaultManagementFallbackURL = "https://cpamc.router-for.me/"
-	managementAssetName          = "management.html"
-	httpUserAgent                = "CLIProxyAPI-management-updater"
-	managementSyncMinInterval    = 30 * time.Second
-	updateCheckInterval          = 3 * time.Hour
-	maxAssetDownloadSize         = 50 << 20 // 10 MB safety limit for management asset downloads
+	managementAssetName       = "management.html"
+	httpUserAgent             = "CLIProxyAPI-management-updater"
+	managementSyncMinInterval = 30 * time.Second
+	updateCheckInterval       = 3 * time.Hour
+	maxAssetDownloadSize      = 50 << 20 // 50 MB safety limit for management asset downloads
+)
+
+// PinnedPanelTag and PinnedPanelSHA256 name the one reviewed release of the
+// upstream management panel this hub serves. The panel runs with the full
+// management key, which can download every stored credential, so a new upstream
+// release reaches the hub only when a pull request moves this pin
+// (docs/estate-hub.md, "Management panel pin").
+const (
+	PinnedPanelTag    = "v1.29.8"
+	PinnedPanelSHA256 = "23a5c358055c0b9b7b1e80111d9e41c12de9aaa6017de4d0ecbccfb5c8ba8a56"
+)
+
+// ErrPanelNotPinned reports a management.html whose SHA-256 is not the pin.
+var ErrPanelNotPinned = errors.New("management panel is not the pinned release")
+
+var (
+	pinnedSHA256      = PinnedPanelSHA256
+	pinnedDownloadURL = "" // empty: the pinned tag in the configured repository
 )
 
 // ManagementFileName exposes the control panel asset filename.
@@ -57,7 +71,7 @@ func SetCurrentConfig(cfg *config.Config) {
 	currentConfigPtr.Store(cfg)
 }
 
-// StartAutoUpdater launches a background goroutine that periodically ensures the management asset is up to date.
+// StartAutoUpdater launches a background goroutine that periodically puts the pinned management panel back if it is missing or changed.
 // It respects the disable-control-panel flag on every iteration and supports hot-reloaded configurations.
 func StartAutoUpdater(ctx context.Context, configFilePath string) {
 	configFilePath = strings.TrimSpace(configFilePath)
@@ -90,7 +104,7 @@ func runAutoUpdater(ctx context.Context) {
 
 		configPath, _ := schedulerConfigPath.Load().(string)
 		staticDir := StaticDir(configPath)
-		EnsureLatestManagementHTML(ctx, staticDir, cfg.ProxyURL, cfg.RemoteManagement.PanelGitHubRepository)
+		EnsurePinnedManagementHTML(ctx, staticDir, cfg.ProxyURL, cfg.RemoteManagement.PanelGitHubRepository)
 	}
 
 	runOnce()
@@ -128,16 +142,6 @@ func newHTTPClient(proxyURL string) *http.Client {
 	util.SetProxy(sdkCfg, client)
 
 	return client
-}
-
-type releaseAsset struct {
-	Name               string `json:"name"`
-	BrowserDownloadURL string `json:"browser_download_url"`
-	Digest             string `json:"digest"`
-}
-
-type releaseResponse struct {
-	Assets []releaseAsset `json:"assets"`
 }
 
 // StaticDir resolves the directory that stores the management control panel asset.
@@ -187,9 +191,11 @@ func FilePath(configFilePath string) string {
 	return filepath.Join(dir, ManagementFileName)
 }
 
-// EnsureLatestManagementHTML checks the latest management.html asset and updates the local copy when needed.
-// It coalesces concurrent sync attempts and returns whether the asset exists after the sync attempt.
-func EnsureLatestManagementHTML(ctx context.Context, staticDir string, proxyURL string, panelRepository string) bool {
+// EnsurePinnedManagementHTML makes the local management.html the pinned panel
+// release. It downloads the pinned asset only when the local copy is missing or
+// differs, and writes nothing whose SHA-256 differs from the pin. It coalesces
+// concurrent attempts and reports whether the local copy matches the pin.
+func EnsurePinnedManagementHTML(ctx context.Context, staticDir string, proxyURL string, panelRepository string) bool {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -200,8 +206,15 @@ func EnsureLatestManagementHTML(ctx context.Context, staticDir string, proxyURL 
 		return false
 	}
 	localPath := filepath.Join(staticDir, managementAssetName)
+	if localMatchesPin(localPath) {
+		return true
+	}
 
 	_, _, _ = sfGroup.Do(localPath, func() (interface{}, error) {
+		if localMatchesPin(localPath) {
+			return nil, nil
+		}
+
 		lastUpdateCheckMu.Lock()
 		now := time.Now()
 		timeSinceLastAttempt := now.Sub(lastUpdateCheckTime)
@@ -217,163 +230,97 @@ func EnsureLatestManagementHTML(ctx context.Context, staticDir string, proxyURL 
 		lastUpdateCheckTime = now
 		lastUpdateCheckMu.Unlock()
 
-		localFileMissing := false
-		if _, errStat := os.Stat(localPath); errStat != nil {
-			if errors.Is(errStat, os.ErrNotExist) {
-				localFileMissing = true
-			} else {
-				log.WithError(errStat).Debug("failed to stat local management asset")
-			}
-		}
-
 		if errMkdirAll := os.MkdirAll(staticDir, 0o755); errMkdirAll != nil {
 			log.WithError(errMkdirAll).Warn("failed to prepare static directory for management asset")
 			return nil, nil
 		}
 
-		releaseURL := resolveReleaseURL(panelRepository)
-		client := newHTTPClient(proxyURL)
-
-		localHash, err := fileSHA256(localPath)
-		if err != nil {
-			if !errors.Is(err, os.ErrNotExist) {
-				log.WithError(err).Debug("failed to read local management asset hash")
-			}
-			localHash = ""
+		downloadURL := pinnedDownloadURL
+		if downloadURL == "" {
+			downloadURL = resolvePinnedDownloadURL(panelRepository)
 		}
-
-		asset, remoteHash, err := fetchLatestAsset(ctx, client, releaseURL)
+		data, downloadedHash, err := downloadAsset(ctx, newHTTPClient(proxyURL), downloadURL)
 		if err != nil {
-			if localFileMissing {
-				log.WithError(err).Warn("failed to fetch latest management release information, trying fallback page")
-				if ensureFallbackManagementHTML(ctx, client, localPath) {
-					return nil, nil
-				}
-				return nil, nil
-			}
-			log.WithError(err).Warn("failed to fetch latest management release information")
+			log.WithError(err).Warn("failed to download the pinned management panel")
 			return nil, nil
 		}
-
-		if remoteHash != "" && localHash != "" && strings.EqualFold(remoteHash, localHash) {
-			log.Debug("management asset is already up to date")
-			return nil, nil
-		}
-
-		data, downloadedHash, err := downloadAsset(ctx, client, asset.BrowserDownloadURL)
-		if err != nil {
-			if localFileMissing {
-				log.WithError(err).Warn("failed to download management asset, trying fallback page")
-				if ensureFallbackManagementHTML(ctx, client, localPath) {
-					return nil, nil
-				}
-				return nil, nil
-			}
-			log.WithError(err).Warn("failed to download management asset")
-			return nil, nil
-		}
-
-		if remoteHash != "" && !strings.EqualFold(remoteHash, downloadedHash) {
-			log.Errorf("management asset digest mismatch: expected %s got %s — aborting update for safety", remoteHash, downloadedHash)
+		if !strings.EqualFold(downloadedHash, pinnedSHA256) {
+			log.Errorf("management panel from %s has sha256 %s, not the pinned %s (%s); the hub keeps it off disk", downloadURL, downloadedHash, pinnedSHA256, PinnedPanelTag)
 			return nil, nil
 		}
 
 		if err = atomicWriteFile(localPath, data); err != nil {
-			log.WithError(err).Warn("failed to update management asset on disk")
+			log.WithError(err).Warn("failed to write the pinned management panel")
 			return nil, nil
 		}
 
-		log.Infof("management asset updated successfully (hash=%s)", downloadedHash)
+		log.Infof("management panel %s installed (sha256=%s)", PinnedPanelTag, downloadedHash)
 		return nil, nil
 	})
 
-	_, err := os.Stat(localPath)
-	return err == nil
+	return localMatchesPin(localPath)
 }
 
-func ensureFallbackManagementHTML(ctx context.Context, client *http.Client, localPath string) bool {
-	data, downloadedHash, err := downloadAsset(ctx, client, defaultManagementFallbackURL)
+// LoadPinnedPanel reads the management panel at path and returns its bytes only
+// when their SHA-256 is the pinned one. A different file returns ErrPanelNotPinned.
+func LoadPinnedPanel(path string) ([]byte, error) {
+	data, err := os.ReadFile(path)
 	if err != nil {
-		log.WithError(err).Warn("failed to download fallback management control panel page")
-		return false
+		return nil, err
 	}
-
-	log.Warnf("management asset downloaded from fallback URL without digest verification (hash=%s) — "+
-		"enable verified GitHub updates by keeping disable-auto-update-panel set to false", downloadedHash)
-
-	if err = atomicWriteFile(localPath, data); err != nil {
-		log.WithError(err).Warn("failed to persist fallback management control panel page")
-		return false
+	sum := sha256.Sum256(data)
+	if got := hex.EncodeToString(sum[:]); !strings.EqualFold(got, pinnedSHA256) {
+		return nil, fmt.Errorf("%w: %s has sha256 %s, want %s (%s)", ErrPanelNotPinned, path, got, pinnedSHA256, PinnedPanelTag)
 	}
-
-	log.Infof("management asset updated from fallback page successfully (hash=%s)", downloadedHash)
-	return true
+	return data, nil
 }
 
-func resolveReleaseURL(repo string) string {
-	repo = strings.TrimSpace(repo)
-	if repo == "" {
-		return defaultManagementReleaseURL
+// SetPinnedPanelForTest replaces the pinned SHA-256 and download URL until the
+// returned function restores them. Only tests call it.
+func SetPinnedPanelForTest(sha256Hex, downloadURL string) (restore func()) {
+	prevHash, prevURL := pinnedSHA256, pinnedDownloadURL
+	pinnedSHA256, pinnedDownloadURL = sha256Hex, downloadURL
+	lastUpdateCheckMu.Lock()
+	lastUpdateCheckTime = time.Time{}
+	lastUpdateCheckMu.Unlock()
+	return func() {
+		pinnedSHA256, pinnedDownloadURL = prevHash, prevURL
+		lastUpdateCheckMu.Lock()
+		lastUpdateCheckTime = time.Time{}
+		lastUpdateCheckMu.Unlock()
 	}
+}
 
-	parsed, err := url.Parse(repo)
-	if err != nil || parsed.Host == "" {
-		return defaultManagementReleaseURL
-	}
-
-	host := strings.ToLower(parsed.Host)
-	parsed.Path = strings.TrimSuffix(parsed.Path, "/")
-
-	if host == "api.github.com" {
-		if !strings.HasSuffix(strings.ToLower(parsed.Path), "/releases/latest") {
-			parsed.Path = parsed.Path + "/releases/latest"
+func localMatchesPin(localPath string) bool {
+	localHash, err := fileSHA256(localPath)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			log.WithError(err).Debug("failed to read local management asset hash")
 		}
-		return parsed.String()
+		return false
 	}
+	return strings.EqualFold(localHash, pinnedSHA256)
+}
 
-	if host == "github.com" {
+// resolvePinnedDownloadURL returns the pinned release's asset URL in the
+// configured repository (a github.com or api.github.com repository URL), or in
+// the default repository when the setting names neither.
+func resolvePinnedDownloadURL(repo string) string {
+	owner, name := "router-for-me", "Cli-Proxy-API-Management-Center"
+	if parsed, err := url.Parse(strings.TrimSpace(repo)); err == nil {
 		parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
-		if len(parts) >= 2 && parts[0] != "" && parts[1] != "" {
-			repoName := strings.TrimSuffix(parts[1], ".git")
-			return fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/latest", parts[0], repoName)
+		switch strings.ToLower(parsed.Host) {
+		case "github.com":
+			if len(parts) >= 2 && parts[0] != "" && parts[1] != "" {
+				owner, name = parts[0], strings.TrimSuffix(parts[1], ".git")
+			}
+		case "api.github.com":
+			if len(parts) >= 3 && parts[0] == "repos" && parts[1] != "" && parts[2] != "" {
+				owner, name = parts[1], parts[2]
+			}
 		}
 	}
-
-	return defaultManagementReleaseURL
-}
-
-func fetchLatestAsset(ctx context.Context, client *http.Client, releaseURL string) (*releaseAsset, string, error) {
-	if strings.TrimSpace(releaseURL) == "" {
-		releaseURL = defaultManagementReleaseURL
-	}
-
-	headers := map[string]string{
-		"Accept":     "application/vnd.github+json",
-		"User-Agent": httpUserAgent,
-	}
-	if token := githubauth.TokenForURL(releaseURL); token != "" {
-		headers["Authorization"] = "Bearer " + token
-	}
-
-	data, err := httpfetch.GetBytes(ctx, client, releaseURL, headers, 0)
-	if err != nil {
-		return nil, "", fmt.Errorf("fetch release: %w", err)
-	}
-
-	var release releaseResponse
-	if err = json.Unmarshal(data, &release); err != nil {
-		return nil, "", fmt.Errorf("decode release response: %w", err)
-	}
-
-	for i := range release.Assets {
-		asset := &release.Assets[i]
-		if strings.EqualFold(asset.Name, managementAssetName) {
-			remoteHash := parseDigest(asset.Digest)
-			return asset, remoteHash, nil
-		}
-	}
-
-	return nil, "", fmt.Errorf("management asset %s not found in latest release", managementAssetName)
+	return fmt.Sprintf("https://github.com/%s/%s/releases/download/%s/%s", owner, name, PinnedPanelTag, managementAssetName)
 }
 
 func downloadAsset(ctx context.Context, client *http.Client, downloadURL string) ([]byte, string, error) {
@@ -436,17 +383,4 @@ func atomicWriteFile(path string, data []byte) error {
 	}
 
 	return nil
-}
-
-func parseDigest(digest string) string {
-	digest = strings.TrimSpace(digest)
-	if digest == "" {
-		return ""
-	}
-
-	if idx := strings.Index(digest, ":"); idx >= 0 {
-		digest = digest[idx+1:]
-	}
-
-	return strings.ToLower(strings.TrimSpace(digest))
 }
