@@ -27,6 +27,9 @@ covers, move what upstream relocated, and update this list in the same pull requ
 - **Dashboard keys** (`internal/api/handlers/management/dashboard_token.go`): `/hub` trades the management key for a
   signed key that reaches only the page's four calls, and keeps only that in the browser (t39091). The check is
   in the management middleware; upstream's own panel still uses the management key.
+- **Management panel pin** (`internal/managementasset/updater.go`, `serveManagementControlPanel`): upstream's
+  `/management.html` is served only at the pinned release's SHA-256, under a strict Content-Security-Policy; the
+  latest-release auto-update and the unverified fallback page are gone (t39899).
 - Pollers: Codex credit balance, Devin daily and weekly quota, Muse windows, Grok's weekly pool, Mistral budget and
   Vibe allowance, Claude banked resets (`cedar_ember`).
 

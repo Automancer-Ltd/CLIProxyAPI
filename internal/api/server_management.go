@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"os"
 	"strings"
@@ -309,6 +310,10 @@ func (s *Server) pluginResourceNoRoute(c *gin.Context) {
 	c.AbortWithStatus(http.StatusNotFound)
 }
 
+// serveManagementControlPanel serves the upstream management panel only when the
+// file on disk is the pinned release (managementasset.PinnedPanelTag). A missing
+// or different file is replaced from the pinned release first; anything else is
+// refused, so unreviewed code never runs with the management key.
 func (s *Server) serveManagementControlPanel(c *gin.Context) {
 	cfg := s.getConfig()
 	if cfg == nil || cfg.Home.Enabled || cfg.RemoteManagement.DisableControlPanel {
@@ -321,20 +326,34 @@ func (s *Server) serveManagementControlPanel(c *gin.Context) {
 		return
 	}
 
-	if _, err := os.Stat(filePath); err != nil {
-		if os.IsNotExist(err) {
-			// Synchronously ensure management.html is available with a detached context.
-			// Control panel bootstrap should not be canceled by client disconnects.
-			if !managementasset.EnsureLatestManagementHTML(context.Background(), managementasset.StaticDir(s.configFilePath), cfg.ProxyURL, cfg.RemoteManagement.PanelGitHubRepository) {
-				c.AbortWithStatus(http.StatusNotFound)
-				return
-			}
-		} else {
-			log.WithError(err).Error("failed to stat management control panel asset")
-			c.AbortWithStatus(http.StatusInternalServerError)
-			return
+	data, err := managementasset.LoadPinnedPanel(filePath)
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, managementasset.ErrPanelNotPinned) {
+		if errors.Is(err, managementasset.ErrPanelNotPinned) {
+			log.WithError(err).Warn("management panel on disk is not the pinned release; restoring it")
 		}
+		// Control panel bootstrap should not be canceled by client disconnects.
+		managementasset.EnsurePinnedManagementHTML(context.Background(), managementasset.StaticDir(s.configFilePath), cfg.ProxyURL, cfg.RemoteManagement.PanelGitHubRepository)
+		data, err = managementasset.LoadPinnedPanel(filePath)
+	}
+	switch {
+	case err == nil:
+	case errors.Is(err, os.ErrNotExist):
+		c.AbortWithStatus(http.StatusNotFound)
+		return
+	case errors.Is(err, managementasset.ErrPanelNotPinned):
+		c.Header("Cache-Control", "no-store")
+		c.String(http.StatusServiceUnavailable, "The management panel on this hub is not the reviewed release %s, and that release could not be restored. The hub log has the details.", managementasset.PinnedPanelTag)
+		return
+	default:
+		log.WithError(err).Error("failed to read management control panel asset")
+		c.AbortWithStatus(http.StatusInternalServerError)
+		return
 	}
 
-	c.File(filePath)
+	c.Header("Cache-Control", "no-cache")
+	c.Header("Content-Security-Policy", managementPanelCSP(data))
+	c.Header("X-Frame-Options", "DENY")
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Referrer-Policy", "no-referrer")
+	c.Data(http.StatusOK, "text/html; charset=utf-8", data)
 }
