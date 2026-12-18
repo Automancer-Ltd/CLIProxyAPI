@@ -58,9 +58,15 @@ type usageBalance struct {
 // usageCredit is one banked Codex rate-limit reset. Each clears a spent
 // window once and lapses at ExpiresAt; it is redeemed in Codex itself.
 type usageCredit struct {
+	// ID, UsableNow and UnavailableReason are a Claude grant's own, so a reader
+	// can list and redeem it without asking Anthropic again (t40457); Codex
+	// credits carry none of them.
+	ID string `json:"id,omitempty"`
 	// Label names a Claude grant; Codex credits carry none.
-	Label     string    `json:"label,omitempty"`
-	ExpiresAt time.Time `json:"expires_at,omitzero"`
+	Label             string    `json:"label,omitempty"`
+	ExpiresAt         time.Time `json:"expires_at,omitzero"`
+	UsableNow         *bool     `json:"usable_now,omitempty"`
+	UnavailableReason string    `json:"unavailable_reason,omitempty"`
 }
 
 // usageClaudeFallbackUserAgent is the Claude Code version the usage endpoint
@@ -525,6 +531,15 @@ func parseCodexResetCredits(body gjson.Result, now time.Time) []usageCredit {
 	return credits
 }
 
+// usageTruncate keeps at most limit runes of text.
+func usageTruncate(text string, limit int) string {
+	runes := []rune(text)
+	if len(runes) <= limit {
+		return text
+	}
+	return string(runes[:limit])
+}
+
 // parseClaudeGrants lists one banked reset per remaining reset of each
 // cedar_ember grant, soonest expiry first and those without an expiry last.
 func parseClaudeGrants(body gjson.Result, now time.Time) []usageCredit {
@@ -534,9 +549,20 @@ func parseClaudeGrants(body gjson.Result, now time.Time) []usageCredit {
 		if !expires.IsZero() && !expires.After(now) {
 			continue
 		}
-		label := strings.TrimSpace(grant.Get("label").String())
+		credit := usageCredit{
+			ID:        strings.TrimSpace(grant.Get("id").String()),
+			Label:     strings.TrimSpace(grant.Get("label").String()),
+			ExpiresAt: expires,
+		}
+		if usable := grant.Get("usable_now"); usable.Exists() {
+			value := usable.Bool()
+			credit.UsableNow = &value
+			if !value {
+				credit.UnavailableReason = usageTruncate(strings.TrimSpace(grant.Get("unavailable_reason").String()), 300)
+			}
+		}
 		for range min(grant.Get("resets_left").Int(), 100) {
-			credits = append(credits, usageCredit{Label: label, ExpiresAt: expires})
+			credits = append(credits, credit)
 		}
 	}
 	sort.SliceStable(credits, func(i, j int) bool {

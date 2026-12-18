@@ -570,6 +570,28 @@ func TestParseClaudeGrantsBanksOneResetPerRemainingReset(t *testing.T) {
 	}
 }
 
+func TestParseClaudeGrantsKeepsIDAndUsability(t *testing.T) {
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	body := gjson.Parse(`{"cedar_ember":{"grants":[
+		{"id":"launch-fable","label":"Launch","resets_left":2,"ends_at":"2027-03-09T07:59:00+00:00","usable_now":true},
+		{"id":"weekly","label":"Weekly","resets_left":1,"ends_at":"2027-01-01T00:00:00Z","usable_now":false,"unavailable_reason":"window not spent"},
+		{"id":"quiet","label":"Quiet","resets_left":1}]}}`)
+	got := parseClaudeGrants(body, now)
+	if len(got) != 4 {
+		t.Fatalf("grants = %+v, want 4", got)
+	}
+	weekly, launch, quiet := got[0], got[1], got[3]
+	if weekly.ID != "weekly" || weekly.UsableNow == nil || *weekly.UsableNow || weekly.UnavailableReason != "window not spent" {
+		t.Fatalf("weekly = %+v", weekly)
+	}
+	if launch.ID != "launch-fable" || got[2].ID != "launch-fable" || launch.UsableNow == nil || !*launch.UsableNow || launch.UnavailableReason != "" {
+		t.Fatalf("launch = %+v, %+v", launch, got[2])
+	}
+	if quiet.ID != "quiet" || quiet.UsableNow != nil {
+		t.Fatalf("quiet = %+v, want no usability when Anthropic gives none", quiet)
+	}
+}
+
 func TestUsageClaudeUserAgentFallsBack(t *testing.T) {
 	if got := usageClaudeUserAgent(context.Background()); got != usageClaudeFallbackUserAgent {
 		t.Fatalf("empty baseline = %q", got)

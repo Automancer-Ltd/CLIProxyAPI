@@ -481,7 +481,7 @@ routing:
 |---|---|---|
 | Claude | `GET api.anthropic.com/api/oauth/usage`, `anthropic-beta: oauth-2025-04-20` | 5-hour and weekly utilization (percent) and resets; Opus, Sonnet and model-scoped weekly limits (for example "Fable only") |
 | Codex | `GET chatgpt.com/backend-api/wham/usage`, `ChatGPT-Account-Id` | plan, 5-hour and weekly used percent, window length, reset; per-model additional limits; the credit balance (`credits`) as `usage.balance` |
-| Claude banked resets | the Claude usage read itself, `GET api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1`, with the Claude Code user agent from `upstream.claude.header-defaults` (a built-in version when empty; an old one answers `ineligible_reason: cli_version`) | one banked reset per remaining reset (`resets_left`) of each `cedar_ember.grants[]` entry, with its `label` and `ends_at`. A failed read keeps the last list |
+| Claude banked resets | the Claude usage read itself, `GET api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1`, with the Claude Code user agent from `upstream.claude.header-defaults` (a built-in version when empty; an old one answers `ineligible_reason: cli_version`) | one banked reset per remaining reset (`resets_left`) of each `cedar_ember.grants[]` entry, with its `id`, `label`, `ends_at`, `usable_now` and `unavailable_reason`, so the usage door lists and checks Claude resets from this reading instead of calling the endpoint itself (t40457). A failed read keeps the last list |
 | Codex banked resets | `GET chatgpt.com/backend-api/wham/rate-limit-reset-credits`, same headers plus `OpenAI-Beta: codex-1` | each available banked reset and its expiry. A failed read keeps the last list |
 | Kimi | `GET api.kimi.com/coding/v1/usages` | membership level (plan); 5-hour, weekly and monthly pools as used ratios, or the older used/limit counts |
 | Grok (`xai`) | `GET cli-chat-proxy.grok.com/v1/billing?format=credits`, `x-xai-token-auth: xai-grok-cli` | subscription tier; credit used percent for the billing period and its end |
@@ -791,7 +791,7 @@ config-file API keys (`source: "config"`), each with `cooldowns` and `usage`.
   extra windows), `plan`, `fetched_at` and the last poll `error`. Claude and Codex main windows
   come from the live quota headers; the rest from the last refresher poll. `balance` (`left`,
   `total` when known, `currency`) for DeepSeek, and for a Codex account that
-  holds credits (`currency: "credits"`); `banked_resets` (each `expires_at`, and a `label` for Claude) for Codex and Claude
+  holds credits (`currency: "credits"`); `banked_resets` (each `expires_at`, and for Claude its grant's `id`, `label`, `usable_now` and `unavailable_reason`) for Codex and Claude
 
 `consume_first.reset_at` is the account's main-window reset (a window with no future reset counts as
 unused, reset one window length away); `used_percent` stays the highest live window, and `spent`
