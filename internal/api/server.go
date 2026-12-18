@@ -91,7 +91,7 @@ type Server struct {
 	// management handler
 	mgmt   *managementHandlers.Handler
 	mgmtV8 *managementv8.Handler
-	// stopUsageRefresh ends the management usage refresher.
+	// stopUsageRefresh ends the management usage refresher and the request spool sweeper.
 	stopUsageRefresh context.CancelFunc
 
 	// pluginHost owns dynamic plugin Management API route dispatch.
@@ -260,6 +260,10 @@ func NewServer(cfg *config.Config, authManager *auth.Manager, accessManager *sdk
 	s.stopUsageRefresh = stopUsageRefresh
 	s.mgmt.StartUsageRefresher(usageCtx)
 	s.mgmt.StartLaneUsage(usageCtx)
+	// Remove request spools (prompts included) that an earlier process left in the logs directory.
+	if sweeper, ok := requestLogger.(interface{ RunTempSweeper(context.Context) }); ok {
+		go sweeper.RunTempSweeper(usageCtx)
+	}
 	s.mgmt.SetConfigReloadHook(optionState.configReloadHook)
 	if optionState.localPassword != "" {
 		s.mgmt.SetLocalPassword(optionState.localPassword)
