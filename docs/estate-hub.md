@@ -618,6 +618,27 @@ asset `digest` from `gh api repos/router-for-me/Cli-Proxy-API-Management-Center/
 Before merging, load it on a test hub and check that the console shows no Content-Security-Policy
 violations. If you roll back to a hub built before t39899, upstream auto-updates come back.
 
+## Request spools and error logs
+
+The hub copies request bodies to disk even with `request-log: false`: a body over 1 MiB is spooled into the
+logs directory (`request-log-parts-*`, beside the error logs; on m6 `~/.local/hub/auths-native/logs`) so that
+an error log can quote it, and error logs (`error-*.log`, the newest `error-logs-max-files`) keep the failed
+request's body. Those bodies are whole conversations: prompts, code and tool output.
+
+A spool is deleted when its request ends, but a hub stopped mid-request (every release, failover and crash)
+never ends it. On 18 Dec 2026 m6 held 33 such spools, 100 MB, the oldest from 5 Nov (t40334). Since then:
+
+- The hub sweeps its logs directory at start and every 5 minutes, and deletes `request-log-parts-*` folders and
+  `request-body-*.tmp` / `response-body-*.tmp` files that were last changed before it started and more than
+  10 minutes ago (`internal/logging/request_logger_temp_sweep.go`). Its own live requests' spools are never
+  touched, however long they run. The grace period protects a second hub process sharing the folder. The hub
+  log says `removed N request spool(s) (B bytes) left by an earlier process`.
+- Everything the request logger writes is private to the hub's user: the logs folder and spool folders are
+  created 0700, spools and request and error logs 0600 (upstream used 0755 and 0644). Files written before
+  this change keep their mode until they rotate out.
+
+Error logs themselves are unchanged: they still quote the failed request, and `error-logs-max-files` bounds them.
+
 ## Paid-credits guard
 
 Once an included window is used up, the provider keeps answering if the account can pay: a Codex

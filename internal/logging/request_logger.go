@@ -158,6 +158,10 @@ type FileRequestLogger struct {
 	errorLogsMaxFiles int
 
 	homeEnabled bool
+
+	// startedAt is when this logger was created. Request spools older than it belong
+	// to an earlier process (SweepOrphanedTemp).
+	startedAt time.Time
 }
 
 // NewFileRequestLogger creates a new file-based request logger.
@@ -184,6 +188,7 @@ func NewFileRequestLogger(enabled bool, logsDir string, configDir string, errorL
 		logsDir:           logsDir,
 		errorLogsMaxFiles: errorLogsMaxFiles,
 		homeEnabled:       false,
+		startedAt:         time.Now(),
 	}
 }
 
