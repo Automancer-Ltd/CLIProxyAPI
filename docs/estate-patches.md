@@ -30,8 +30,7 @@ covers, move what upstream relocated, and update this list in the same pull requ
 - **Management panel pin** (`internal/managementasset/updater.go`, `serveManagementControlPanel`): upstream's
   `/management.html` is served only at the pinned release's SHA-256, under a strict Content-Security-Policy; the
   latest-release auto-update and the unverified fallback page are gone (t39899).
-- Pollers: Codex credit balance, Devin daily and weekly quota, Muse windows, Grok's weekly pool, Mistral budget and
-  Vibe allowance, Claude banked resets (`cedar_ember`).
+- Pollers: Codex credit balance, Devin daily and weekly quota, Muse windows, Grok's weekly pool, Claude banked resets (`cedar_ember`).
 
 ## Credential safety
 
@@ -79,7 +78,6 @@ covers, move what upstream relocated, and update this list in the same pull requ
 - OpenCode Go: a concurrency-limit 429 is a short retry, not quota (#90).
 - OpenAI-compatible: content lists are flattened into `content` and `reasoning_content` (t29368).
 - Devin: pre-header connection resets retry on the same login.
-- Mistral: payload filter and monthly budget window.
 - Responses WebSocket: downstream stays open when upstream Codex disconnects; late interrupts after a terminal event
   are refused.
 - Model list: an interceptor cannot add back models the client key may not see (`keepCatalogIDs`).
