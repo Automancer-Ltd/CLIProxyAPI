@@ -233,11 +233,11 @@ func TestMetaUsagePollUsesCurrentClientRequest(t *testing.T) {
 
 // API keys from the config file are polled by the service their base URL names;
 // a Claude or Codex API key is never sent to a login's usage endpoint.
-// The retired CommandCode, Z.ai and Qwen Cloud hosts get no usage probe, so no
-// upstream call is made for them (t39210).
+// The retired DeepSeek direct, CommandCode, Z.ai, Qwen Cloud and Mistral hosts
+// get no usage probe, so no upstream call is made for them (t39210, t40997, t41007).
 func TestUsageKindMatchesAPIKeysByBaseURL(t *testing.T) {
 	for base, want := range map[string]string{
-		"https://api.deepseek.com/v1":                                 "deepseek",
+		"https://api.deepseek.com/v1":                                 "", // retired: no allowance probe returns
 		"https://api.commandcode.ai/provider/v1":                      "",
 		"https://api.z.ai/api/coding/paas/v4":                         "",
 		"https://open.bigmodel.cn/api/coding/paas/v4":                 "",
@@ -308,10 +308,6 @@ func TestUsageRefreshPollsBusyCodexHourly(t *testing.T) {
 
 func TestUsageParsersReadAPIKeyProviders(t *testing.T) {
 	now := time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)
-	deepseek := parseDeepSeekBalance(gjson.Parse(`{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"110.00","granted_balance":"10.00"}]}`))
-	if deepseek.balance == nil || *deepseek.balance != (usageBalance{Left: 110, Currency: "CNY"}) {
-		t.Errorf("deepseek balance = %+v", deepseek.balance)
-	}
 	for _, tc := range []struct {
 		name   string
 		result usageResult

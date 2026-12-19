@@ -19,7 +19,7 @@ day, mostly on his phone (390 px wide), sometimes on a desktop browser, in light
 ## Product Purpose
 
 The hub is one proxy that holds every AI subscription login (Claude, Codex, Kimi, Grok, Antigravity,
-Muse, Devin, and API-key providers such as DeepSeek and OpenCode Go) and routes
+Muse, Devin, and API-key providers such as OpenCode Go) and routes
 each new conversation to the account whose allowance resets soonest ("consume-first"). The page
 answers two questions at a glance: what will be spent next, and what is nearly gone. Success is
 that he can stop opening CodexBar and sysdash, the tools it replaces.

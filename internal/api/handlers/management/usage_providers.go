@@ -98,8 +98,6 @@ func usageKind(auth *coreauth.Auth) string {
 		return ""
 	}
 	switch host := strings.ToLower(base.Hostname()); {
-	case host == "api.deepseek.com":
-		return "deepseek"
 	case host == "opencode.ai" && strings.Contains(base.Path, "/go"):
 		return "opencode-go"
 	}
@@ -184,10 +182,6 @@ var usageFetchers = map[string]usageFetcher{
 			return usageResult{}, err
 		}
 		return devinUsage(status), nil
-	},
-	"deepseek": func(ctx context.Context, client *http.Client, _ *coreauth.Auth, token string) (usageResult, error) {
-		body, err := usageRequest(ctx, client, http.MethodGet, "https://api.deepseek.com/user/balance", nil, map[string]string{"Authorization": "Bearer " + token})
-		return parseDeepSeekBalance(body), err
 	},
 	"opencode-go": func(ctx context.Context, client *http.Client, _ *coreauth.Auth, token string) (usageResult, error) {
 		body, err := usageRequest(ctx, client, http.MethodGet, "https://opencode.ai/zen/go/v1/usage", nil, map[string]string{"Authorization": "Bearer " + token})
@@ -570,15 +564,6 @@ func devinUsage(status *devinauth.DevinUserStatus) usageResult {
 		}
 	}
 	return result
-}
-
-// parseDeepSeekBalance reads /user/balance: a prepaid balance per currency.
-func parseDeepSeekBalance(body gjson.Result) usageResult {
-	info := body.Get("balance_infos.0")
-	if !info.Exists() {
-		return usageResult{}
-	}
-	return usageResult{balance: &usageBalance{Left: info.Get("total_balance").Float(), Currency: info.Get("currency").String()}}
 }
 
 // parseOpenCodeGoUsage reads /zen/go/v1/usage: rolling 5-hour, weekly and
