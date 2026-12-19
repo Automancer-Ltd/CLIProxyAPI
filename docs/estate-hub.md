@@ -852,8 +852,8 @@ already gone) before on or over pace, then soonest main reset, then least used, 
 CommandCode, the Z.AI GLM Coding Plan (`zai`) and the Qwen Cloud token plan (`qwencloud`) ended and were retired on
 16 Dec 2026 (Waseem, optchat:208907). `qwencloud` left m6's config between 13 Dec 00:29Z and 14 Dec 19:55Z (the backups either side of that span differ) and
 `zai` on 15 Dec 21:01Z (hub-apply run `20261215T210157Z-77700`); no CommandCode group remained in any kept backup. Independent models stay:
-`opencode-go` (including its `glm-5.3` and `glm-5.3-flash`), `local/qwen3.8-*`, Devin's `devin/*` ids. Mistral stays until
-t39211 (23 Dec).
+`opencode-go` (including its `glm-5.3` and `glm-5.3-flash`), `local/qwen3.8-*`, Devin's `devin/*` ids. Mistral followed on 19 Dec (t40997,
+see below).
 
 - **Source of truth:** m6 `~/.local/hub/config.yaml`, changed only through `hub-apply.py config` (backup and automatic
   rollback). The standbys hold no config of their own in native mode: `~/.local/hub-standby/mirror-current/config.yaml`
@@ -876,6 +876,11 @@ t39211 (23 Dec).
   with a `.bak-t39208-20261216T170153Z` copy beside each one. WasNewPC was offline, and t39230 covers it. T3
   rebuilds `~/.t3/caches/pi-hub.json` from its config on its own 5-minute provider refresh, with no restart. When a
   group is retired, prune these lists in the same change.
-- **For t39211 (Mistral, 23 Dec):** edit a staged copy of m6's `config.yaml`, run
-  `hub-apply.py config <staged> <ids that must remain> --dry-run`, then the real run. Standbys pick it up on the next
-  mirror pass; confirm `mirror-current/config.yaml` on auto-bee and auto-vps lost the group.
+- **Mistral (t40997, 19 Dec 2026):** Waseem brought the 23 Dec retirement forward (optchat:218442). At 15:12Z the
+  `mistral` and `mistral-vibe` provider groups and the `mistral-*` payload filter left m6's `config.yaml` through
+  `hub-apply.py config` (run `20261219T151156Z-64523`, 145 to 142 model ids, sessions untouched). The usage refresher
+  no longer maps `api.mistral.ai` to a probe. Both standbys' `mirror-current/config.yaml` match m6's byte for byte
+  and hold no Mistral text. Credentials stay in the vault; the Mistral account and billing were not touched.
+  **Rollback:** restore `~/.local/hub/config.yaml.pre-hub-apply-20261219T151156Z-64523` on m6 through `hub-apply.py
+  config` (a copy is also in `~/.local/hub/retired-t40997-20261219T151136Z/`, mode 700); the standbys follow on the
+  next mirror pass. A restore only helps while the Mistral account is live (it expires 23 Dec).
