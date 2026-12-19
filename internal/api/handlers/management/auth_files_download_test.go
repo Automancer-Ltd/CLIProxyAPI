@@ -27,6 +27,7 @@ func TestDownloadAuthFile_ReturnsFile(t *testing.T) {
 	rec := httptest.NewRecorder()
 	ctx, _ := gin.CreateTestContext(rec)
 	ctx.Request = httptest.NewRequest(http.MethodGet, "/v0/management/auth-files/download?name="+url.QueryEscape(fileName), nil)
+	ctx.Request.RemoteAddr = "127.0.0.1:40000" // export is local-only (t40908)
 	h.DownloadAuthFile(ctx)
 
 	if rec.Code != http.StatusOK {
@@ -51,6 +52,7 @@ func TestDownloadAuthFile_RejectsPathSeparators(t *testing.T) {
 		rec := httptest.NewRecorder()
 		ctx, _ := gin.CreateTestContext(rec)
 		ctx.Request = httptest.NewRequest(http.MethodGet, "/v0/management/auth-files/download?name="+url.QueryEscape(name), nil)
+		ctx.Request.RemoteAddr = "127.0.0.1:40000" // export is local-only (t40908)
 		h.DownloadAuthFile(ctx)
 
 		if rec.Code != http.StatusBadRequest {

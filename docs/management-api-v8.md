@@ -169,7 +169,7 @@ retain the corresponding business operation's fields.
 | `/config/upstream/<provider>` | GET, PUT, PATCH, DELETE | Manage shared provider settings. |
 | `/server/server-id` | GET | Get the active deployment UUID. |
 | `/server/latest-version` | GET | Get latest release information. |
-| `/requests/api-call` | POST | Make an authenticated upstream call. |
+| `/requests/api-call` | POST | Make an authenticated upstream call. `$TOKEN$` goes only to the provider calls the panel makes, in a credential header (t40908). |
 | `/routing/cooldown/reset` | POST | Clear credential cooldown. |
 | `/routing/session-affinity` | DELETE | Release session-affinity bindings for one `session_id` or one credential (`auth_index` / `name`). |
 | `/routing/model-definitions/<channel>` | GET | Get model definitions. |
@@ -181,9 +181,9 @@ retain the corresponding business operation's fields.
 | `/observability/usage/queue` | GET | Get queued usage events. |
 | `/credentials` | GET, POST, DELETE | List, upload, or delete credential files. |
 | `/credentials/models` | GET | Get credential models. |
-| `/credentials/download` | GET | Download a credential file. |
+| `/credentials/download` | GET | Download a credential file. On the estate hub, only a caller on the hub's own host (t40908). |
 | `/credentials/status` | PATCH | Change credential status. |
-| `/credentials/fields` | PATCH | Change credential fields. |
+| `/credentials/fields` | PATCH | Change credential fields. On the estate hub, not the fields that decide where a login's tokens go (t40908). |
 | `/credentials/refresh` | POST | Refresh credentials. |
 | `/credentials/verify` | POST | Run an operator-triggered, account-pinned inference verification using an isolated session and minimal 1-token prompt. |
 | `/oauth/import?provider=vertex` | POST | Import a Vertex service account using a multipart `file` upload. |

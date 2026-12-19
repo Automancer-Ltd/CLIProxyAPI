@@ -30,6 +30,13 @@ import (
 
 // Download single auth file by name
 func (h *Handler) DownloadAuthFile(c *gin.Context) {
+	// An auth file holds the account's refresh token, which outlives any management key
+	// rotation. Only a caller on the hub's own host may export one; a remote caller with the
+	// management key can still use, hold or replace the account, but not take it away.
+	if !isLoopbackClient(c) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "credential export is only available on the hub's own host; copy the file there instead"})
+		return
+	}
 	if _, shared := h.tokenStoreWithBaseDir().(coreauth.HubAuthority); shared {
 		c.JSON(409, gin.H{"error": "shared auth export requires the verified encrypted head"})
 		return

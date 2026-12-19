@@ -289,6 +289,20 @@ func (h *Handler) PatchAuthFileFields(c *gin.Context) {
 		return
 	}
 	delete(req, "name")
+	// A remote management caller must not be able to point a login at another host (t40908).
+	decoded := make(map[string]any, len(req))
+	for key, raw := range req {
+		var value any
+		if errValue := json.Unmarshal(raw, &value); errValue != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid field " + key})
+			return
+		}
+		decoded[key] = value
+	}
+	if field, steers := credentialPatchSteersToken(decoded); steers {
+		c.JSON(http.StatusForbidden, gin.H{"error": fmt.Sprintf("%s decides where this login's tokens are sent; edit the file on the hub's host instead", field)})
+		return
+	}
 	patch, errPatch := sdkAuth.ParseCredentialFieldPatch(req)
 	if errPatch != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": errPatch.Error()})

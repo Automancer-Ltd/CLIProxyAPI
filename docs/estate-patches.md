@@ -61,6 +61,13 @@ covers, move what upstream relocated, and update this list in the same pull requ
   spools an earlier process left mid-request are deleted (at start and every 5 minutes, after a 10-minute grace),
   and the request logger writes its folders 0700 and files 0600 (t40334; [estate-hub.md](estate-hub.md), "Request
   spools and error logs").
+- **Stored tokens stay on the hub** (t40908; [estate-hub.md](estate-hub.md), "Stored tokens stay on the hub"):
+  `DownloadAuthFile` (v0 `auth-files/download`, v8 `credentials/download`) answers only a loopback caller that no
+  proxy forwarded and that is not the hub's own `api-call` (marker header); `APICall` substitutes `$TOKEN$` only into
+  a credential header sent over https to the provider calls the panel makes (exact host and path prefix), with no
+  cross-host redirect; `PatchAuthFileFields` refuses fields that steer a login (`type`, URLs, endpoints, hosts).
+  All in `api_call_token_scope.go`. Upstream's api-call tests reach their httptest servers through a TestMain-only
+  loopback allowance.
 
 ## Provider behaviour
 

@@ -76,6 +76,9 @@ type apiCallResponse struct {
 //     2) attributes.api_key
 //     3) metadata.token / metadata.id_token / metadata.cookie
 //     Example: {"Authorization":"Bearer $TOKEN$"}.
+//     $TOKEN$ is sent only over https to the provider calls the panel makes (or a config key's
+//     own base_url host), in an Authorization, X-Api-Key, X-Goog-Api-Key or Api-Key header,
+//     with no redirect to another host; anything else answers 403 (api_call_token_scope.go).
 //     Note: if you need to override the HTTP Host header, set header["Host"].
 //   - data (optional): Raw request body as string (useful for POST/PUT/PATCH).
 //
@@ -139,6 +142,11 @@ func (h *Handler) APICall(c *gin.Context) {
 	reqHeaders := body.Header
 	if reqHeaders == nil {
 		reqHeaders = map[string]string{}
+	}
+
+	if errScope := checkAPICallTokenScope(auth, parsedURL, reqHeaders, body.Data); errScope != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": errScope.Error()})
+		return
 	}
 
 	var hostOverride string
@@ -209,11 +217,18 @@ func (h *Handler) APICall(c *gin.Context) {
 	if hostOverride != "" {
 		req.Host = hostOverride
 	}
+	if !tokenResolved {
+		// Only an untokened call can be aimed at the hub itself; provider calls stay unmarked.
+		req.Header.Set(apiCallMarkerHeader, "1")
+	}
 
 	httpClient := &http.Client{
 		Timeout: defaultAPICallTimeout,
 	}
 	httpClient.Transport = h.apiCallTransport(auth, requestProxyURL)
+	if tokenResolved {
+		httpClient.CheckRedirect = sameHostRedirectsOnly
+	}
 
 	resp, errDo := httpClient.Do(req)
 	if errDo != nil {
