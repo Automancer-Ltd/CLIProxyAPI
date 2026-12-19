@@ -205,7 +205,7 @@ routing:
   # figures in <auth-dir>/usage-snapshot.cache across restarts. Off unless interval is set.
   # usage-refresh:
   #   interval: "10m"
-  #   providers: [] # claude, codex, kimi, xai, antigravity, meta, deepseek, opencode-go; empty means all
+  #   providers: [] # claude, codex, kimi, xai, antigravity, meta, opencode-go; empty means all
   #   antigravity-cli-hosts: {} # optional account email -> trusted SSH host running the official agy CLI
   # weighted-round-robin uses each credential's integer weight (default 1, maximum 1,000,000).
   # Non-positive weights exclude the credential while this strategy is active.

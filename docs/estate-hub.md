@@ -441,7 +441,7 @@ endpoint for accounts that are idle, and keeps the last reading across restarts:
 routing:
   usage-refresh:
     interval: "10m"   # empty or 0 turns it off (the default)
-    providers: []     # claude, codex, kimi, xai, antigravity, meta, deepseek,
+    providers: []     # claude, codex, kimi, xai, antigravity, meta,
                       # opencode-go; empty means all of them
 ```
 
@@ -451,10 +451,10 @@ routing:
   also polled for visibility; polling never enables them for requests. Muse is polled at most every
   three hours whatever the interval: Meta locks out a login that is polled often.
 - API keys from the config file (`openai-compatibility`) are polled when their `base-url` points at
-  a service with a usage endpoint: `api.deepseek.com` (`deepseek`),
-  `opencode.ai/zen/go` (`opencode-go`) and `api.mistral.ai` (`mistral`). CommandCode, Z.AI and Qwen Cloud hosts
-  have no probe (retired, t39210). The name given to the entry does not matter. Any other API
-  key, including Claude, Codex and Gemini keys, is not polled.
+  a service with a usage endpoint: `opencode.ai/zen/go` (`opencode-go`). The retired DeepSeek direct,
+  CommandCode, Z.AI, Qwen Cloud and Mistral hosts have no probe (t39210, t40997, t41007). The name
+  given to the entry does not matter. Any other API key, including Claude, Codex and Gemini keys,
+  is not polled.
 - A failed poll is retried after `interval`, not sooner. The dashboard shows the error.
 - A Claude or Codex login whose usage read is refused with HTTP 401 is refreshed once and read again:
   a provider can refuse an access token before it expires, and an idle login is otherwise not
@@ -488,7 +488,6 @@ routing:
 | Antigravity | `POST daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary` with the project | remaining fraction and reset per pool (Gemini, Claude and GPT) for the 5-hour and weekly buckets |
 | Devin | `POST server.codeium.com/exa.seat_management_pb.SeatManagementService/GetUserStatus` with the CLI login's session token (the call the Devin executor makes; CodexBar instead reads app.devin.ai with a browser session) | plan; daily and weekly remaining percent and resets. These replace the windows the executor records |
 | Muse (`meta`) | `POST api.meta.ai/muse-code/key` with the device (`dca:`) token in the Authorization header, an empty body, `x-api-version: 1.0.0` and the current Muse user agent | tier name; short window and weekly used percent and resets, from `subs_usage`. The key this call mints is discarded. A body that repeats the token, or the old `muse-code/1.0.2` user agent, returns the plan with `subs_usage` left out (t29199) |
-| DeepSeek (API key) | `GET api.deepseek.com/user/balance` | prepaid balance and its currency |
 | OpenCode Go (API key) | `GET opencode.ai/zen/go/v1/usage` | rolling 5-hour, weekly and monthly used percent and resets |
 
 ## Dashboard
@@ -837,8 +836,8 @@ config-file API keys (`source: "config"`), each with `cooldowns` and `usage`.
 - `usage`: `windows` (each `used_percent`, `window_minutes`, `reset_at`, and a `label` for
   extra windows), `plan`, `fetched_at` and the last poll `error`. Claude and Codex main windows
   come from the live quota headers; the rest from the last refresher poll. `balance` (`left`,
-  `total` when known, `currency`) for DeepSeek, and for a Codex account that
-  holds credits (`currency: "credits"`); `banked_resets` (each `expires_at`, and for Claude its grant's `id`, `label`, `usable_now` and `unavailable_reason`) for Codex and Claude
+  `total` when known, `currency`) for a Codex account that holds credits
+  (`currency: "credits"`); `banked_resets` (each `expires_at`, and for Claude its grant's `id`, `label`, `usable_now` and `unavailable_reason`) for Codex and Claude
 
 `consume_first.reset_at` is the account's main-window reset (a window with no future reset counts as
 unused, reset one window length away); `used_percent` stays the highest live window, and `spent`
@@ -852,8 +851,8 @@ already gone) before on or over pace, then soonest main reset, then least used, 
 CommandCode, the Z.AI GLM Coding Plan (`zai`) and the Qwen Cloud token plan (`qwencloud`) ended and were retired on
 16 Dec 2026 (Waseem, optchat:208907). `qwencloud` left m6's config between 13 Dec 00:29Z and 14 Dec 19:55Z (the backups either side of that span differ) and
 `zai` on 15 Dec 21:01Z (hub-apply run `20261215T210157Z-77700`); no CommandCode group remained in any kept backup. Independent models stay:
-`opencode-go` (including its `glm-5.3` and `glm-5.3-flash`), `local/qwen3.8-*`, Devin's `devin/*` ids. Mistral followed on 19 Dec (t40997,
-see below).
+`opencode-go` (including its `glm-5.3` and `glm-5.3-flash`), `local/qwen3.8-*`, Devin's `devin/*` ids. Mistral and the
+DeepSeek direct API followed on 19 Dec (t40997 and t41007, see below).
 
 - **Source of truth:** m6 `~/.local/hub/config.yaml`, changed only through `hub-apply.py config` (backup and automatic
   rollback). The standbys hold no config of their own in native mode: `~/.local/hub-standby/mirror-current/config.yaml`
@@ -884,3 +883,14 @@ see below).
   **Rollback:** restore `~/.local/hub/config.yaml.pre-hub-apply-20261219T151156Z-64523` on m6 through `hub-apply.py
   config` (a copy is also in `~/.local/hub/retired-t40997-20261219T151136Z/`, mode 700); the standbys follow on the
   next mirror pass. A restore only helps while the Mistral account is live (it expires 23 Dec).
+- **DeepSeek direct API (19 Dec 2026, t41007):** Waseem retired the direct API (optchat:218581). At 15:19Z the
+  `deepseek` `openai-compatibility` group (`base-url: https://api.deepseek.com`, alias `deepseek-flash`) left m6's
+  `config.yaml` through `hub-apply.py config` (run `20261219T151949Z-73324`, outcome ok, 141 ids settled; sessions
+  untouched). Read-back at 15:20Z: `deepseek-flash` answers HTTP 400 `model_not_found`, while `deepseek-v4.1-flash`
+  (OpenCode Go) answers HTTP 200. Both standbys' `mirror-current/config.yaml` match m6's byte for byte and hold no
+  `api.deepseek.com`. The usage refresher no longer maps `api.deepseek.com` to a probe and `parseDeepSeekBalance` is
+  deleted; `/hub` no longer carries its logo or name. DeepSeek models stay reached through OpenCode Go
+  (`deepseek-v4.1-flash`), OpenCode Zen free and Devin. The BWS key stays in the vault: no revocation, no account
+  deletion, no spend. **Rollback:** restore `~/.local/hub/config.yaml.pre-hub-apply-20261219T151949Z-73324` on m6
+  through `hub-apply.py config` (a copy is also in `~/.local/hub/retire-deepseek-20261219/config.yaml.before`, mode
+  600); the standbys follow on the next mirror pass. Revert the code PR to restore the probe and dashboard entry.

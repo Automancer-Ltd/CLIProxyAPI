@@ -35,7 +35,6 @@ read on m6 without copying or printing token values. Enabled labels alone were n
 | xai | OAuth access/refresh token with token_endpoint; no upstream websockets flag | `xai_executor_auth.go` and `internal/auth/xai`: one token POST; native HTTP routes guarded |
 | meta | DCA grant with minted access/API key | `meta_executor.go` and `internal/auth/meta`: key mint is a durable refresh, including management usage polls |
 | devin | Session token/API key | `devin_executor.go`: serving and status HTTP guarded; status observations commit as metadata without rotating the grant |
-| deepseek | Configured static OpenAI-compatible key | Native config synthesizer and OpenAICompatExecutor |
 | opencode-go | Configured static OpenAI-compatible key | Native config synthesizer and OpenAICompatExecutor |
 | local | Configured local OpenAI-compatible route/key | Native config synthesizer and OpenAICompatExecutor |
 | gemini-credit | Configured static OpenAI-compatible key | Native config synthesizer and OpenAICompatExecutor; this is not Gemini OAuth |
