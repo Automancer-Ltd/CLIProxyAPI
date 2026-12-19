@@ -42,6 +42,7 @@ func TestDownloadAuthFile_PreventsWindowsSlashTraversal(t *testing.T) {
 		"/v0/management/auth-files/download?name="+url.QueryEscape("../external/"+secretName),
 		nil,
 	)
+	ctx.Request.RemoteAddr = "127.0.0.1:40000" // export is local-only (t40908)
 	h.DownloadAuthFile(ctx)
 
 	if rec.Code != http.StatusBadRequest {

@@ -639,6 +639,54 @@ never ends it. On 18 Dec 2026 m6 held 33 such spools, 100 MB, the oldest from 5 
 
 Error logs themselves are unchanged: they still quote the failed request, and `error-logs-max-files` bounds them.
 
+## Stored tokens stay on the hub
+
+The management key can do almost anything to the hub, but since 19 Dec 2026 (t40908) it cannot take a stored login
+away from it. Before, anyone holding the key on the tailnet could download every auth file, refresh tokens included,
+and keep using those accounts after the key was changed. They could also have the hub send an account's access token
+to a host of their choosing through `api-call`, or have `api-call` fetch the download route from the hub itself. A test
+hub with two dummy logins gave all 5 of their tokens to such a caller in 16 different calls; the same probe now gets
+none.
+
+- **Credential export is local.** `GET /v8/management/credentials/download` (and the v0 `auth-files/download`)
+  answers only a caller on the hub's own host: a loopback connection with no `X-Forwarded-For`, `X-Real-IP`,
+  `Forwarded` or `Tailscale-User-Login` header, and not one of the hub's own `api-call` requests (every call
+  without `$TOKEN$` carries `X-Cpa-Management-Api-Call`; calls with a token can reach only fixed provider hosts). Through Tailscale serve (every tailnet caller on m6, the stock panel's download
+  button included) it answers 403 and sends nothing. To copy a login, copy the file on the host, or run `curl`
+  against `http://127.0.0.1:8317` there.
+- **`$TOKEN$` goes only to the calls the panel makes.** `api-call` substitutes it only when all of these hold;
+  otherwise it answers 403 before it reads the token or sends anything:
+  - the URL is `https` and matches one of the provider's calls in `apiCallTokenRoutes`
+    (`internal/api/handlers/management/api_call_token_scope.go`): an exact host and path prefix, such as Claude's
+    `api.anthropic.com/api/oauth/usage` or Codex's `chatgpt.com/backend-api/wham/`. A config API-key credential may
+    also call any path on its own `base_url` host or its provider's hosts, since that key is in the config already. A file login's `base_url` widens
+    nothing. Paths with `..` segments are refused. Hosts that could mint a lasting credential with the token (a
+    Google service-account key, a GitHub SSH key, a Claude or Meta API key) are deliberately not on the list, so the
+    stock panel's Meta quota call to `api.meta.ai/muse-code/key` answers 403. Vertex has no routes: a file Vertex
+    login's `$TOKEN$` calls answer 403;
+  - `$TOKEN$` sits in an `Authorization`, `X-Api-Key`, `X-Goog-Api-Key` or `Api-Key` header, which services read
+    and do not store. In a body or any other header a provider could save it where someone else can read it. The one
+    exception is Devin's seat check at `server.codeium.com`, which reads its key from the body, as the stock panel
+    sends it;
+  - a `Host` header, if given, names the same host, and a redirect to another host is not followed (the caller gets
+    the redirect response).
+
+  Calls without `$TOKEN$` are unchanged. The panel's quota pages and the estate usage door's Claude and Codex calls
+  (usage, profile, credits, grant resets) all fit. A new quota page that needs another call answers 403 until that
+  call is added to the table in a pull request. Never add one that creates a key or a login.
+- **A login cannot be pointed elsewhere.** `PATCH /v8/management/credentials/fields` (and v0 `auth-files/fields`)
+  refuses, with 403, any field that decides where the login's tokens go: `type`, `provider`, `source`, a key ending
+  in `url`, `uri` or `endpoint` (`base_url`, `token_endpoint`, ...), a host, domain, location or region (Vertex
+  builds its host from `location`), including plurals and keys inside an object such as `headers.Host`. `proxy_url` is still allowed, since a proxy sees only the TLS tunnel. Edit such a field in
+  the file on the host.
+
+Holding the management key still lets a caller use, hold or replace accounts and read the config, including API keys
+for upstreams configured there, so keep it as secret as before. What changed is that rotating it now ends a leak of
+the OAuth logins.
+
+`go test ./internal/api/handlers/management -run 'TokenScope|RefusesToken|SameHostRedirects|LocalOnly|SteersToken|ExportThrough'`
+covers these rules.
+
 ## Paid-credits guard
 
 Once an included window is used up, the provider keeps answering if the account can pay: a Codex
