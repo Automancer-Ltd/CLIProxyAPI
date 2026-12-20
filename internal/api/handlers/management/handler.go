@@ -264,6 +264,10 @@ func (h *Handler) reloadSnapshotConfigLocked() configReloadSnapshot {
 // saveConfigAndSnapshotLocked saves h.cfg and returns a full runtime config snapshot.
 // Callers must hold h.mu.
 func (h *Handler) saveConfigAndSnapshotLocked(c *gin.Context) (configReloadSnapshot, bool) {
+	if h.refuseHiddenKeyRedirectLocked(c, h.cfg, nil, nil) {
+		h.restoreConfigAfterRefusalLocked(c)
+		return configReloadSnapshot{}, false
+	}
 	if errSave := config.SaveConfigPreserveComments(h.configFilePath, h.cfg, c.GetBool(ConfigV8ContextKey)); errSave != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("failed to save config: %v", errSave)})
 		return configReloadSnapshot{}, false
@@ -391,6 +395,11 @@ func (h *Handler) Middleware() gin.HandlerFunc {
 			setHeader(snapshot.serverID)
 			c.Set(managementIdentityKey, managementIdentity{id: snapshot.serverID, setHeader: setHeader})
 		}
+		finish, proceed := h.protectConfigSecrets(c)
+		if !proceed {
+			return
+		}
+		defer finish()
 		c.Next()
 	}
 }
@@ -528,6 +537,10 @@ func (h *Handler) authenticate(cfg managementAuthConfig, clientIP string, localC
 // persistLocked saves the current in-memory config to disk.
 // It expects the caller to hold h.mu.
 func (h *Handler) persistLocked(c *gin.Context) bool {
+	if h.refuseHiddenKeyRedirectLocked(c, h.cfg, nil, nil) {
+		h.restoreConfigAfterRefusalLocked(c)
+		return false
+	}
 	// Preserve comments when writing
 	if err := config.SaveConfigPreserveComments(h.configFilePath, h.cfg, c.GetBool(ConfigV8ContextKey)); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("failed to save config: %v", err)})

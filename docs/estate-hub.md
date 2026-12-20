@@ -678,12 +678,51 @@ none.
   builds its host from `location`), including plurals and keys inside an object such as `headers.Host`. `proxy_url` is still allowed, since a proxy sees only the TLS tunnel. Edit such a field in
   the file on the host.
 
-Holding the management key still lets a caller use, hold or replace accounts and read the config, including API keys
-for upstreams configured there, so keep it as secret as before. What changed is that rotating it now ends a leak of
-the OAuth logins.
+Holding the management key still lets a caller use, hold or replace accounts, so keep it as secret as before. What
+changed is that rotating it now ends a leak of the OAuth logins, and since 20 Dec 2026 of the config's keys too (next
+section).
 
 `go test ./internal/api/handlers/management -run 'TokenScope|RefusesToken|SameHostRedirects|LocalOnly|SteersToken|ExportThrough'`
 covers these rules.
+
+## Config keys stay on the hub
+
+Since 20 Dec 2026 (t41691) the management API shows a remote caller no key stored in the config: not the hub's client
+keys (`access.api-keys`, `access.antigravity-keys`) and not the upstream API keys (OpenCode Go, OpenCode Zen and every
+other `api-keys` group). Before, one `GET /v0/management/config` from the tailnet with the management key returned all 14
+of m6's keys (9 client keys, 5 provider keys), and `PATCH /v0/management/openai-compatibility` could point a group's
+`base-url` at another host, so the hub itself would send that group's key there on the next request. Either way a
+leaked management key meant rotating every key in the estate; now changing the management key ends the leak.
+
+- **Remote reads show placeholders.** Every management response to a caller that is not on the hub's own host (the
+  same `isLoopbackClient` rule as credential export: Tailscale serve, `hub-forward` and every tailnet caller count as
+  remote) has each stored key replaced, wherever it appears: config JSON and YAML (v0 and v8), the key lists, usage
+  keyed by key, error text. A placeholder is the key's public prefix, then `redacted-` and 20 hex digits of an HMAC
+  of the key, for example `sk-redacted-3f9a...` or `bl-<lane>-<host>-redacted-...`. The prefix is kept only when it
+  is at most half the key and at least 20 characters follow it, so boat-lane still finds its own `bl-` lane keys by
+  lane and host. Placeholders are stable while the management key stays the same. Values under 8 characters are not
+  treated as keys.
+- **Writes take placeholders back.** On the config writes (`PUT /v0/management/config.yaml`, the v0 key lists
+  `api-keys`, `*-api-key` and `openai-compatibility`, and v8 `/config`, `/config.yaml` and `/config/<path>`) a known
+  placeholder in the body or query becomes its key again before the handler runs, so a client can read a list or the
+  whole YAML, change something else and write it back, and `DELETE /api-keys?value=<placeholder>` removes that key.
+  Text that looks like a placeholder but matches no stored key (an old management key, another hub) answers 409
+  `stale_redacted_key` and saves nothing. Every other route keeps a placeholder as literal text; above all `api-call`,
+  which would otherwise send a key to any address.
+- **A hidden key stays where it was.** A remote config write is refused with 403 `hidden_key_destination`, and nothing
+  is saved or changed in memory, when a stored key would end up somewhere it was not before: a different section, a
+  different upstream origin (scheme, host and port of its `base-url`; over plain `http` also its proxy), or any field
+  that does not hold keys (a header, a payload rule, a plugin's settings, a YAML alias). This holds whether the write
+  names the key by placeholder or leaves it out, as a `base-url`-only patch does. A caller that sends the key itself
+  may move it, since it already knows the key; so may any caller on the hub's own host.
+
+On the hub's own host nothing changed: `curl http://127.0.0.1:8317/v0/management/config.yaml` on m6 still returns the
+file as it is, and the TUI and local tools still read and write real keys. To read a key, use BWS (for example
+`AUT_OPENCODE_GO_API_KEY`) or the file on the host. The stock panel shows placeholders where it used to show keys; to
+enter a new key, type the key itself.
+
+`go test ./internal/api/handlers/management -run 'ConfigKey|HiddenConfigKey|StaleConfigKey|PublicSecretPrefix'`
+covers these rules (`config_secret_redaction.go`).
 
 ## Paid-credits guard
 
