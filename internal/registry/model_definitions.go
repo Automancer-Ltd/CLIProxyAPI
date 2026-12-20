@@ -3,6 +3,7 @@
 package registry
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/antigravitycatalog"
@@ -609,6 +610,64 @@ func staticModelDefinitionsByChannel(channel string) []*ModelInfo {
 		return GetGoogleUltraModels()
 	default:
 		return nil
+	}
+}
+
+// StaticModelProviders returns the canonical provider channels whose embedded
+// static catalog contains modelID. It ignores subscriptions/login state and is
+// used only to explain a model whose serving login is missing.
+func StaticModelProviders(modelID string) []string {
+	modelID = strings.TrimSpace(modelID)
+	if modelID == "" {
+		return nil
+	}
+	if channel, _, qualified := strings.Cut(modelID, "/"); qualified {
+		canonical := canonicalStaticModelChannel(channel)
+		if canonical != "" && LookupStaticModelInfoByChannel(modelID, channel) != nil {
+			return []string{canonical}
+		}
+	}
+	var providers []string
+	for _, channel := range []string{"claude", "gemini", "vertex", "aistudio", "codex", "kimi", "antigravity", "xai", "copilot", "devin", "meta", "google-ultra"} {
+		if LookupStaticModelInfoByChannel(modelID, channel) == nil {
+			continue
+		}
+		canonical := canonicalStaticModelChannel(channel)
+		if canonical != "" && !slices.Contains(providers, canonical) {
+			providers = append(providers, canonical)
+		}
+	}
+	return providers
+}
+
+func canonicalStaticModelChannel(channel string) string {
+	switch strings.ToLower(strings.TrimSpace(channel)) {
+	case "claude":
+		return "claude"
+	case "gemini", "gemini-interactions":
+		return "gemini"
+	case "vertex":
+		return "vertex"
+	case "aistudio":
+		return "aistudio"
+	case "codex":
+		return "codex"
+	case "kimi", "kimi-ai", "kimi.ai", "kimi.com":
+		return "kimi"
+	case "antigravity":
+		return "antigravity"
+	case "xai", "x-ai", "grok":
+		return "xai"
+	case "copilot":
+		return "copilot"
+	case "devin":
+		return "devin"
+	case "meta", "muse":
+		return "meta"
+	case "google-ultra":
+		return "google-ultra"
+	default:
+		return ""
 	}
 }
 
