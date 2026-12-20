@@ -12,6 +12,7 @@ import (
 
 	. "github.com/router-for-me/CLIProxyAPI/v8/internal/constant"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/interfaces"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	coreexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
@@ -255,6 +256,19 @@ func (h *BaseAPIHandler) getRequestDetailsWithOptions(modelName string, allowIma
 	providers = RegisteredModelProviders(resolvedModelName, baseModel)
 
 	if len(providers) == 0 {
+		if provider, ok := h.missingLoginProvider(baseModel); ok {
+			message := "no " + providerLoginLabel(provider) + " login available for " + modelName
+			body := `{"error":{"message":"","type":"server_error","code":"auth_not_found","param":"model"}}`
+			if updated, errSet := ojson.Set(body, "error.message", message); errSet == nil {
+				body = updated
+			} else {
+				body = `{"error":{"message":"no login available","type":"server_error","code":"auth_not_found","param":"model"}}`
+			}
+			return nil, "", &interfaces.ErrorMessage{
+				StatusCode: http.StatusServiceUnavailable,
+				Error:      errors.New(body),
+			}
+		}
 		// The client asked for a model this proxy cannot route. Report it as a request
 		// error so streaming clients receive an actionable message instead of a
 		// gateway failure they would keep retrying. 400 is used rather than 404 to keep
@@ -276,6 +290,58 @@ func (h *BaseAPIHandler) getRequestDetailsWithOptions(modelName string, allowIma
 	// The thinking suffix is preserved in the model name itself, so no
 	// metadata-based configuration passing is needed.
 	return providers, resolvedModelName, nil
+}
+
+// missingLoginProvider reports a static catalog provider that has no serving
+// login. A model known to the embedded catalog but absent from the live
+// registry is a missing-login condition, not an unknown model.
+func (h *BaseAPIHandler) missingLoginProvider(modelName string) (string, bool) {
+	if h == nil || h.AuthManager == nil {
+		return "", false
+	}
+	missing := ""
+	for _, provider := range registry.StaticModelProviders(modelName) {
+		if h.AuthManager.HasProviderAuth(provider) {
+			return "", false
+		}
+		if missing == "" {
+			missing = provider
+		}
+	}
+	return missing, missing != ""
+}
+
+func providerLoginLabel(provider string) string {
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "codex":
+		return "Codex"
+	case "claude":
+		return "Claude"
+	case "gemini":
+		return "Gemini"
+	case "vertex":
+		return "Vertex"
+	case "aistudio":
+		return "AI Studio"
+	case "antigravity":
+		return "Antigravity"
+	case "kimi":
+		return "Kimi"
+	case "xai":
+		return "xAI"
+	case "copilot":
+		return "Copilot"
+	case "devin":
+		return "Devin"
+	case "meta":
+		return "Meta"
+	case "google-ultra":
+		return "Google Ultra"
+	case "":
+		return "provider"
+	default:
+		return strings.ToUpper(provider[:1]) + provider[1:]
+	}
 }
 
 // RegisteredModelProviders resolves a model and its suffix-free base against

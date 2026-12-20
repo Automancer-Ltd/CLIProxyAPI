@@ -187,6 +187,40 @@ func TestGetRequestDetails_UnknownModelErrorResistsJSONInjection(t *testing.T) {
 	}
 }
 
+func TestGetRequestDetails_ZeroServingLoginNamesProvider(t *testing.T) {
+	handler := NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, coreauth.NewManager(nil, nil, nil))
+
+	providers, model, errMsg := handler.getRequestDetails("gpt-6.3-astra")
+	if errMsg == nil || errMsg.Error == nil {
+		t.Fatal("expected a zero-login error for gpt-6.3-astra")
+	}
+	if providers != nil || model != "" {
+		t.Fatalf("providers=%v model=%q, want nil and empty", providers, model)
+	}
+	if errMsg.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want %d", errMsg.StatusCode, http.StatusServiceUnavailable)
+	}
+	body := errMsg.Error.Error()
+	if !json.Valid([]byte(body)) {
+		t.Fatalf("error body is not valid JSON: %s", body)
+	}
+	if got, want := ojson.Get(body, "error.code").String(), "auth_not_found"; got != want {
+		t.Fatalf("error code = %q, want %q: %s", got, want, body)
+	}
+	if got, want := ojson.Get(body, "error.message").String(), "no Codex login available for gpt-6.3-astra"; got != want {
+		t.Fatalf("error message = %q, want %q", got, want)
+	}
+	if got := ojson.Get(body, "error.type").String(); got != "server_error" {
+		t.Fatalf("error type = %q, want server_error", got)
+	}
+
+	// A model that exists in no embedded catalog remains an unknown-provider request error.
+	_, _, unknown := handler.getRequestDetails("not-in-any-catalog")
+	if unknown == nil || unknown.StatusCode != http.StatusBadRequest {
+		t.Fatalf("unknown model status = %v, want 400", unknown)
+	}
+}
+
 func TestGetRequestDetails_ImageModelReturns503(t *testing.T) {
 	handler := NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, coreauth.NewManager(nil, nil, nil))
 
