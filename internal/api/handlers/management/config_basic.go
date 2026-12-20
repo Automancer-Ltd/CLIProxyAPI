@@ -168,18 +168,15 @@ func (h *Handler) PutConfigYAML(c *gin.Context) {
 	defer func() {
 		_ = os.Remove(tempFile)
 	}()
-	parsed, err := config.LoadConfigOptional(tempFile, false)
+	_, err = config.LoadConfigOptional(tempFile, false)
 	if err != nil {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "invalid_config", "message": err.Error()})
 		return
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	var currentDoc *yaml.Node
-	if current, errCurrent := config.ReadConfigFile(h.configFilePath); errCurrent == nil {
-		currentDoc = parseConfigNode(current)
-	}
-	if h.refuseHiddenKeyRedirectLocked(c, parsed, parseConfigNode(body), currentDoc) {
+	current, _ := config.ReadConfigFile(h.configFilePath)
+	if h.refuseRawConfigWriteLocked(c, body, current) {
 		return
 	}
 	if WriteConfig(h.configFilePath, body) != nil {

@@ -681,6 +681,7 @@ func TestInstallPluginFromStoreRejectsImplicitSourceSwitch(t *testing.T) {
 	c.Params = gin.Params{{Key: "id", Value: "sample-provider"}}
 	communitySourceID := pluginstore.SourceID(communityURL)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v0/management/plugin-store/sample-provider/install?source="+communitySourceID, nil)
+	c.Request.RemoteAddr = "127.0.0.1:40000" // plugin installs are host-only (t41691)
 	h.InstallPluginFromStore(c)
 
 	if rec.Code != http.StatusConflict {
@@ -715,6 +716,7 @@ func TestInstallPluginFromStoreRejectsUnknownManagedSource(t *testing.T) {
 	c, _ := gin.CreateTestContext(rec)
 	c.Params = gin.Params{{Key: "id", Value: "sample-provider"}}
 	c.Request = httptest.NewRequest(http.MethodPost, "/v0/management/plugin-store/sample-provider/install", nil)
+	c.Request.RemoteAddr = "127.0.0.1:40000" // plugin installs are host-only (t41691)
 	h.InstallPluginFromStore(c)
 
 	if rec.Code != http.StatusConflict {
@@ -885,6 +887,7 @@ func TestInstallPluginFromStoreRejectsUnresolvedPluginsDir(t *testing.T) {
 	c, _ := gin.CreateTestContext(rec)
 	c.Params = gin.Params{{Key: "id", Value: "sample-provider"}}
 	c.Request = httptest.NewRequest(http.MethodPost, "/v0/management/plugin-store/sample-provider/install", nil)
+	c.Request.RemoteAddr = "127.0.0.1:40000" // plugin installs are host-only (t41691)
 
 	h.InstallPluginFromStore(c)
 
@@ -949,6 +952,7 @@ plugins:
 	c, _ := gin.CreateTestContext(rec)
 	c.Params = gin.Params{{Key: "id", Value: "sample-provider"}}
 	c.Request = httptest.NewRequest(http.MethodPost, "/v0/management/plugin-store/sample-provider/install", nil)
+	c.Request.RemoteAddr = "127.0.0.1:40000" // plugin installs are host-only (t41691)
 
 	h.InstallPluginFromStore(c)
 
@@ -1035,6 +1039,7 @@ func TestInstallPluginFromStoreInstallsDirectArtifact(t *testing.T) {
 	c, _ := gin.CreateTestContext(rec)
 	c.Params = gin.Params{{Key: "id", Value: "sample-provider"}}
 	c.Request = httptest.NewRequest(http.MethodPost, "/v0/management/plugin-store/sample-provider/install", nil)
+	c.Request.RemoteAddr = "127.0.0.1:40000" // plugin installs are host-only (t41691)
 
 	h.InstallPluginFromStore(c)
 
@@ -1098,6 +1103,7 @@ func TestInstallPluginFromStoreHonorsDirectQueryVersion(t *testing.T) {
 	c, _ := gin.CreateTestContext(rec)
 	c.Params = gin.Params{{Key: "id", Value: "sample-provider"}}
 	c.Request = httptest.NewRequest(http.MethodPost, "/v0/management/plugin-store/sample-provider/install?version=0.3.0", nil)
+	c.Request.RemoteAddr = "127.0.0.1:40000" // plugin installs are host-only (t41691)
 
 	h.InstallPluginFromStore(c)
 
@@ -1167,6 +1173,7 @@ func TestInstallPluginFromStoreUsesRequestedThirdPartySource(t *testing.T) {
 	c.Params = gin.Params{{Key: "id", Value: "sample-provider"}}
 	communitySourceID := pluginstore.SourceID("https://community.example/registry.json")
 	c.Request = httptest.NewRequest(http.MethodPost, "/v0/management/plugin-store/sample-provider/install?source="+communitySourceID, nil)
+	c.Request.RemoteAddr = "127.0.0.1:40000" // plugin installs are host-only (t41691)
 
 	h.InstallPluginFromStore(c)
 
@@ -1221,6 +1228,7 @@ func TestInstallPluginFromStoreRequiresSourceForDuplicateIDs(t *testing.T) {
 	c, _ := gin.CreateTestContext(rec)
 	c.Params = gin.Params{{Key: "id", Value: "sample-provider"}}
 	c.Request = httptest.NewRequest(http.MethodPost, "/v0/management/plugin-store/sample-provider/install", nil)
+	c.Request.RemoteAddr = "127.0.0.1:40000" // plugin installs are host-only (t41691)
 
 	h.InstallPluginFromStore(c)
 
@@ -1277,6 +1285,7 @@ func TestInstallPluginFromStoreOverwritesFilePreservesConfigAndReloads(t *testin
 	c, _ := gin.CreateTestContext(rec)
 	c.Params = gin.Params{{Key: "id", Value: "sample-provider"}}
 	c.Request = httptest.NewRequest(http.MethodPost, "/v0/management/plugin-store/sample-provider/install", nil)
+	c.Request.RemoteAddr = "127.0.0.1:40000" // plugin installs are host-only (t41691)
 
 	h.InstallPluginFromStore(c)
 

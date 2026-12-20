@@ -233,6 +233,12 @@ func (h *Handler) InstallPluginFromStore(c *gin.Context) {
 }
 
 func (h *Handler) installPluginFromStore(c *gin.Context, goos, goarch string) {
+	// An installed plugin runs as native code inside the hub with every stored key in reach,
+	// so only a caller on the hub's own host may install one.
+	if !isLoopbackClient(c) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "host_only_setting", "message": "plugins can be installed only on the hub's own host"})
+		return
+	}
 	id, okID := pluginIDFromRequest(c)
 	if !okID {
 		return

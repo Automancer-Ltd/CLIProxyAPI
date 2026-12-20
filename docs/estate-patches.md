@@ -72,7 +72,8 @@ covers, move what upstream relocated, and update this list in the same pull requ
   HMAC placeholder in responses to a non-loopback caller, restores placeholders on the config write routes only, and
   `persistLocked`, `saveConfigAndSnapshotLocked`, `PutConfigYAML` and `ConfigV8` refuse a remote write that sends a
   stored key to a new section or upstream origin, or into a field that does not hold keys, unless the caller sent
-  the key itself. All in `config_secret_redaction.go`.
+  the key itself. Plugin loading settings and plugin installs are loopback-only, and plugin fallback routes run
+  under the same redaction (`ServeProtected`). All in `config_secret_redaction.go`.
 
 ## Provider behaviour
 

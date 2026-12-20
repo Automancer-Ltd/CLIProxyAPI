@@ -688,20 +688,22 @@ covers these rules.
 ## Config keys stay on the hub
 
 Since 20 Dec 2026 (t41691) the management API shows a remote caller no key stored in the config: not the hub's client
-keys (`access.api-keys`, `access.antigravity-keys`) and not the upstream API keys (OpenCode Go, OpenCode Zen and every
-other `api-keys` group). Before, one `GET /v0/management/config` from the tailnet with the management key returned all 14
+keys (`access.api-keys`, `access.antigravity-keys`), not the upstream API keys (OpenCode Go, OpenCode Zen and every
+other `api-keys` group), and not `server.github-token`, the Codex live ICE credentials or credential headers. Before, one `GET /v0/management/config` from the tailnet with the management key returned all 14
 of m6's keys (9 client keys, 5 provider keys), and `PATCH /v0/management/openai-compatibility` could point a group's
 `base-url` at another host, so the hub itself would send that group's key there on the next request. Either way a
 leaked management key meant rotating every key in the estate; now changing the management key ends the leak.
 
 - **Remote reads show placeholders.** Every management response to a caller that is not on the hub's own host (the
   same `isLoopbackClient` rule as credential export: Tailscale serve, `hub-forward` and every tailnet caller count as
-  remote) has each stored key replaced, wherever it appears: config JSON and YAML (v0 and v8), the key lists, usage
-  keyed by key, error text. A placeholder is the key's public prefix, then `redacted-` and 20 hex digits of an HMAC
-  of the key, for example `sk-redacted-3f9a...` or `bl-<lane>-<host>-redacted-...`. The prefix is kept only when it
-  is at most half the key and at least 20 characters follow it, so boat-lane still finds its own `bl-` lane keys by
-  lane and host. Placeholders are stable while the management key stays the same. Values under 8 characters are not
-  treated as keys.
+  remote) has each stored key replaced, wherever it appears, also inside a longer string: config JSON and YAML (v0
+  and v8), the key lists, usage keyed by key, error text, plugin management pages. A placeholder is the key's public
+  prefix, then `redacted-` and 20 hex digits of an HMAC of the key, for example `sk-redacted-3f9a...` or
+  `bl-<lane>-<host>-redacted-...`. The prefix is kept only when it is at most half the key and at least 20 characters
+  follow it, so boat-lane still finds its own `bl-` lane keys by lane and host. The HMAC key is random and lives only
+  in the hub process, so nobody can test guesses against a placeholder offline; placeholders change when the hub
+  restarts. Values under 8 characters are not treated as keys. A remote `Range` header is ignored, so a download
+  cannot split a key across two responses.
 - **Writes take placeholders back.** On the config writes (`PUT /v0/management/config.yaml`, the v0 key lists
   `api-keys`, `*-api-key` and `openai-compatibility`, and v8 `/config`, `/config.yaml` and `/config/<path>`) a known
   placeholder in the body or query becomes its key again before the handler runs, so a client can read a list or the
@@ -711,10 +713,14 @@ leaked management key meant rotating every key in the estate; now changing the m
   which would otherwise send a key to any address.
 - **A hidden key stays where it was.** A remote config write is refused with 403 `hidden_key_destination`, and nothing
   is saved or changed in memory, when a stored key would end up somewhere it was not before: a different section, a
-  different upstream origin (scheme, host and port of its `base-url`; over plain `http` also its proxy), or any field
-  that does not hold keys (a header, a payload rule, a plugin's settings, a YAML alias). This holds whether the write
+  different upstream URL (scheme, host, port and path of its `base-url`; over plain `http` also its proxy), or any
+  field that does not hold keys (a header, a payload rule, a plugin's settings, a YAML alias, text glued to it with a
+  YAML escape). This holds whether the write
   names the key by placeholder or leaves it out, as a `base-url`-only patch does. A caller that sends the key itself
   may move it, since it already knows the key; so may any caller on the hub's own host.
+- **Plugins are set up on the host.** A plugin runs as native code inside the hub, and `plugins.store-auth` sends
+  any environment variable to a matching registry, so a remote caller can neither change `plugins.enabled`, `dir`,
+  `store-sources` or `store-auth` (403 `host_only_setting`) nor install a plugin from the store.
 
 On the hub's own host nothing changed: `curl http://127.0.0.1:8317/v0/management/config.yaml` on m6 still returns the
 file as it is, and the TUI and local tools still read and write real keys. To read a key, use BWS (for example

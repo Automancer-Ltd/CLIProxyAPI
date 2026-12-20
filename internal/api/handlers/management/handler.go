@@ -399,9 +399,33 @@ func (h *Handler) Middleware() gin.HandlerFunc {
 		if !proceed {
 			return
 		}
-		defer finish()
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				finish(false)
+				panic(recovered)
+			}
+			finish(true)
+		}()
 		c.Next()
 	}
+}
+
+// ServeProtected runs serve under the config-key protection of Middleware, for routes that
+// call Middleware inline (it then has no later handler to wrap). Call it after Middleware
+// has accepted the request.
+func (h *Handler) ServeProtected(c *gin.Context, serve func()) {
+	finish, proceed := h.protectConfigSecrets(c)
+	if !proceed {
+		return
+	}
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			finish(false)
+			panic(recovered)
+		}
+		finish(true)
+	}()
+	serve()
 }
 
 type managementAuthConfig struct {

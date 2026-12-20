@@ -232,7 +232,7 @@ func (h *Handler) ConfigV8(c *gin.Context) {
 		}
 	}
 	data = normalized
-	if h.refuseHiddenKeyRedirectLocked(c, next, parseConfigNode(data), parseConfigNode(onDisk.Bytes())) {
+	if h.refuseRawConfigWriteLocked(c, data, onDisk.Bytes()) {
 		return
 	}
 	// Save the validated canonical tree directly: projecting runtime defaults

@@ -407,11 +407,16 @@ access:
 		for _, endpoint := range []struct {
 			method string
 			path   string
+			local  bool
 		}{
-			{http.MethodPost, "/v8/management/plugins/store/demo/install"},
-			{http.MethodPut, "/v8/management/config"},
+			// Plugin installs are host-only (t41691), so that one is sent from the hub's own host.
+			{http.MethodPost, "/v8/management/plugins/store/demo/install", true},
+			{http.MethodPut, "/v8/management/config", false},
 		} {
 			reqMgmt := httptest.NewRequest(endpoint.method, endpoint.path, io.NopCloser(strings.NewReader(`{"version":"`+strings.Repeat("v", 128)+`"}`)))
+			if endpoint.local {
+				reqMgmt.RemoteAddr = "127.0.0.1:40000"
+			}
 			reqMgmt.ContentLength = -1
 			reqMgmt.Header.Set("Authorization", "Bearer mgmt-secret")
 			reqMgmt.Header.Set("Content-Type", "application/json")
