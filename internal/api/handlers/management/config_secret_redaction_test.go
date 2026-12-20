@@ -337,9 +337,8 @@ func TestPublicSecretPrefixAndTokenBounds(t *testing.T) {
 			t.Errorf("publicSecretPrefix(%q) = %q, want %q", secret, got, want)
 		}
 	}
-	out, n := replaceTokenBounded([]byte(`"abc12345" xabc12345 abc12345y base|abc12345`), "abc12345", "R")
-	if string(out) != `"R" xabc12345 abc12345y base|R` || n != 2 {
-		t.Fatalf("replaceTokenBounded = %q, %d", out, n)
+	if n := countTokenBounded(`"abc12345" xabc12345 abc12345y base|abc12345`, "abc12345"); n != 2 {
+		t.Fatalf("countTokenBounded = %d, want 2", n)
 	}
 }
 

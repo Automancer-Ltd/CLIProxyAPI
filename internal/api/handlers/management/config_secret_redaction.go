@@ -188,15 +188,19 @@ func secretDest(section, baseURL, proxyURL, globalProxy string) string {
 	return dest
 }
 
-// urlWithPath reduces a URL to its lower-case scheme and host, port and path without a
-// trailing slash; an unparsable value is kept whole.
+// urlWithPath reduces a URL to its lower-case scheme and host, port, path without a trailing
+// slash, and query; an unparsable value is kept whole.
 func urlWithPath(raw string) string {
 	origin := urlOrigin(raw)
 	parsed, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || parsed.Host == "" {
 		return origin
 	}
-	return origin + strings.TrimRight(parsed.EscapedPath(), "/")
+	dest := origin + strings.TrimRight(parsed.EscapedPath(), "/")
+	if parsed.RawQuery != "" {
+		dest += "?" + parsed.RawQuery
+	}
+	return dest
 }
 
 // urlOrigin reduces a URL to its lower-case scheme, host and port; an unparsable value is kept
@@ -275,15 +279,16 @@ func (r *configSecretRedactor) redact(b []byte) []byte {
 	return b
 }
 
-// restore turns every known placeholder in b back into its key and reports the keys restored.
+// restore turns every known placeholder in b back into its key, also inside a longer string as
+// redact writes it, and reports the keys restored. A placeholder ends in 20 hex digits of an
+// HMAC, so it never occurs by chance; the copy count still catches a key glued to other text.
 func (r *configSecretRedactor) restore(b []byte, restored map[string]bool) []byte {
 	if r.empty() {
 		return b
 	}
 	for placeholder, key := range r.keys {
-		var n int
-		b, n = replaceTokenBounded(b, placeholder, key)
-		if n > 0 {
+		if bytes.Contains(b, []byte(placeholder)) {
+			b = bytes.ReplaceAll(b, []byte(placeholder), []byte(key))
 			restored[key] = true
 		}
 	}
@@ -323,37 +328,6 @@ func tokenBoundedAt(b []byte, i, n int) bool {
 	}
 	end := i + n
 	return end >= len(b) || !isSecretTokenByte(b[end])
-}
-
-// replaceTokenBounded replaces each occurrence of old in b that is a whole token.
-func replaceTokenBounded(b []byte, old, replacement string) ([]byte, int) {
-	if old == "" || !bytes.Contains(b, []byte(old)) {
-		return b, 0
-	}
-	var out bytes.Buffer
-	count := 0
-	rest := 0
-	for start := 0; start <= len(b)-len(old); {
-		i := bytes.Index(b[start:], []byte(old))
-		if i < 0 {
-			break
-		}
-		i += start
-		if tokenBoundedAt(b, i, len(old)) {
-			out.Write(b[rest:i])
-			out.WriteString(replacement)
-			rest = i + len(old)
-			count++
-			start = rest
-			continue
-		}
-		start = i + 1
-	}
-	if count == 0 {
-		return b, 0
-	}
-	out.Write(b[rest:])
-	return out.Bytes(), count
 }
 
 func countTokenBounded(s, sub string) int {
@@ -396,7 +370,7 @@ func containsUnknownPlaceholder(b []byte) bool {
 					break
 				}
 			}
-			if hexOnly && (len(digits) == redactedHexLen || !isSecretTokenByte(digits[redactedHexLen])) {
+			if hexOnly {
 				return true
 			}
 		}
