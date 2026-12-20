@@ -33,7 +33,7 @@ All paths below are relative to `/v8/management`.
 
 | Path | Methods | Description |
 | --- | --- | --- |
-| `/config` | GET, PUT, PATCH | Read, replace, or merge the complete configuration as JSON. |
+| `/config` | GET, PUT, PATCH | Read, replace, or merge the complete configuration as JSON. On the estate hub a remote caller sees stored keys as placeholders, which writes accept back (t41691). |
 | `/config.yaml` | GET, PUT | Read or replace the complete configuration as YAML. |
 | `/config/<section>/<field>` | GET, PUT, PATCH, DELETE | Read or modify a section or field using its path in the v8 tree. |
 

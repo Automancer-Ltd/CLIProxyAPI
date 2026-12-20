@@ -175,6 +175,10 @@ func (h *Handler) PutConfigYAML(c *gin.Context) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	current, _ := config.ReadConfigFile(h.configFilePath)
+	if h.refuseRawConfigWriteLocked(c, body, current) {
+		return
+	}
 	if WriteConfig(h.configFilePath, body) != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "write_failed", "message": "failed to write config"})
 		return

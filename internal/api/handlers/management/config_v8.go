@@ -232,6 +232,9 @@ func (h *Handler) ConfigV8(c *gin.Context) {
 		}
 	}
 	data = normalized
+	if h.refuseRawConfigWriteLocked(c, data, onDisk.Bytes()) {
+		return
+	}
 	// Save the validated canonical tree directly: projecting runtime defaults
 	// back onto it loses explicit nulls, empty maps, and opaque plugin settings.
 	saved, errSave := config.WriteConfigFileCAS(h.configFilePath, onDisk, data)

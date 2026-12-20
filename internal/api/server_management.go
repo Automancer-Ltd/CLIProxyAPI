@@ -280,15 +280,17 @@ func (s *Server) pluginManagementNoRoute(c *gin.Context) {
 	if c.IsAborted() {
 		return
 	}
-	if s.mgmt.ServePluginAuthURL(c) {
-		c.Abort()
-		return
-	}
-	if s.pluginHost.ServeManagementHTTP(c.Writer, c.Request) {
-		c.Abort()
-		return
-	}
-	c.AbortWithStatus(http.StatusNotFound)
+	s.mgmt.ServeProtected(c, func() {
+		if s.mgmt.ServePluginAuthURL(c) {
+			c.Abort()
+			return
+		}
+		if s.pluginHost.ServeManagementHTTP(c.Writer, c.Request) {
+			c.Abort()
+			return
+		}
+		c.AbortWithStatus(http.StatusNotFound)
+	})
 }
 
 func (s *Server) pluginResourceNoRoute(c *gin.Context) {

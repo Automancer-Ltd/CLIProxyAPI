@@ -67,6 +67,13 @@ covers, move what upstream relocated, and update this list in the same pull requ
   cross-host redirect; `PatchAuthFileFields` refuses fields that steer a login (`type`, URLs, endpoints, hosts).
   All in `api_call_token_scope.go`. Upstream's api-call tests reach their httptest servers through a TestMain-only
   loopback allowance.
+- **Config keys stay on the hub** (t41691; [estate-hub.md](estate-hub.md), "Config keys stay on the hub"): the
+  management `Middleware` replaces every config key (client keys, provider API keys, secret headers) with a stable
+  HMAC placeholder in responses to a non-loopback caller, restores placeholders on the config write routes only, and
+  `persistLocked`, `saveConfigAndSnapshotLocked`, `PutConfigYAML` and `ConfigV8` refuse a remote write that sends a
+  stored key to a new section or upstream origin, or into a field that does not hold keys, unless the caller sent
+  the key itself. Plugin loading settings and plugin installs are loopback-only, and plugin fallback routes run
+  under the same redaction (`ServeProtected`). All in `config_secret_redaction.go`.
 
 ## Provider behaviour
 
