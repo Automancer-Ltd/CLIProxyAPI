@@ -34,4 +34,23 @@ func TestClaude56RegisteredAndPreservedOnRemoteLoad(t *testing.T) {
 			t.Fatalf("remote entry overwritten: got %q, want Upstream Opus 5.6", m.DisplayName)
 		}
 	}
+
+	// publishCatalogBytes (remote refresh path) retains both models when absent remotely.
+	modelsCatalogStore.mu.RLock()
+	orig := modelsCatalogStore.data
+	modelsCatalogStore.mu.RUnlock()
+	defer func() {
+		modelsCatalogStore.mu.Lock()
+		modelsCatalogStore.data = orig
+		modelsCatalogStore.mu.Unlock()
+	}()
+	payload := []byte(`{"claude":[{"id":"claude-opus-5-5","object":"model","owned_by":"anthropic","type":"claude"}],"gemini":[],"vertex":[],"aistudio":[],"codex-free":[],"codex-team":[],"codex-plus":[],"codex-pro":[],"copilot":[],"kimi":[],"antigravity":[],"xai":[],"meta":[],"google-ultra":[]}`)
+	if _, err := publishCatalogBytes(payload); err != nil {
+		t.Fatalf("publishCatalogBytes failed: %v", err)
+	}
+	for _, id := range []string{"claude-opus-5-6", "claude-sonnet-5-6"} {
+		if LookupStaticModelInfoByChannel(id, "claude") == nil {
+			t.Fatalf("publishCatalogBytes dropped %q", id)
+		}
+	}
 }
