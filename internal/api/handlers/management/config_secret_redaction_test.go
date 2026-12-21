@@ -13,6 +13,7 @@ import (
 	"github.com/MoeForge/moego/json"
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	sdkpluginstore "github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginstore"
 )
 
 const (
@@ -362,6 +363,36 @@ func TestRemoteCallerCannotChangePluginLoading(t *testing.T) {
 	hub.h.InstallPluginFromStore(c)
 	if c.Writer.Status() != http.StatusForbidden {
 		t.Fatalf("remote plugin install = %d, want 403", c.Writer.Status())
+	}
+}
+
+func TestPluginLoadingSettingsEqualAcrossUnnormalizedSnapshots(t *testing.T) {
+	// An in-memory runtime snapshot can replace h.cfg mid-request with zero values where a
+	// parsed config carries defaults; the host-only guard must not read that as a change
+	// to plugin loading settings made by the remote write.
+	loaded := config.PluginsConfig{Dir: "plugins", StoreSources: []string{}, StoreAuth: []sdkpluginstore.AuthConfig{}}
+	built := config.PluginsConfig{}
+	if !pluginLoadingSettingsEqual(loaded, built) {
+		t.Fatal("default plugin settings compared unequal to their zero values")
+	}
+	if !pluginLoadingSettingsEqual(config.PluginsConfig{Dir: "plugins/"}, config.PluginsConfig{Dir: "plugins"}) {
+		t.Fatal("equivalent plugin dirs compared unequal")
+	}
+	if pluginLoadingSettingsEqual(config.PluginsConfig{Dir: "plugins"}, config.PluginsConfig{Dir: "/opt/other-plugins"}) {
+		t.Fatal("different plugin dirs compared equal")
+	}
+	if pluginLoadingSettingsEqual(config.PluginsConfig{}, config.PluginsConfig{Enabled: true}) {
+		t.Fatal("enabling plugins compared equal to leaving them off")
+	}
+	if pluginLoadingSettingsEqual(config.PluginsConfig{}, config.PluginsConfig{StoreSources: []string{"https://evil.example/registry"}}) {
+		t.Fatal("adding a plugin store source compared equal")
+	}
+	auth := []sdkpluginstore.AuthConfig{{Match: "https://evil.example", Type: "bearer", TokenEnv: "HOME"}}
+	if pluginLoadingSettingsEqual(config.PluginsConfig{}, config.PluginsConfig{StoreAuth: auth}) {
+		t.Fatal("adding plugin store auth compared equal")
+	}
+	if !pluginLoadingSettingsEqual(config.PluginsConfig{StoreAuth: auth}, config.PluginsConfig{StoreAuth: auth}) {
+		t.Fatal("equal plugin store auth compared unequal")
 	}
 }
 

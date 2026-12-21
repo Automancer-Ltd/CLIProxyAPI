@@ -17,6 +17,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	sdkpluginstore "github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginstore"
 	log "github.com/sirupsen/logrus"
 	"gopkg.in/yaml.v3"
 )
@@ -694,8 +695,35 @@ func (h *Handler) refuseHiddenKeyRedirectFromLocked(c *gin.Context, base, next *
 }
 
 func pluginLoadingSettingsEqual(a, b config.PluginsConfig) bool {
-	return a.Enabled == b.Enabled && strings.TrimSpace(a.Dir) == strings.TrimSpace(b.Dir) &&
-		reflect.DeepEqual(a.StoreSources, b.StoreSources) && reflect.DeepEqual(a.StoreAuth, b.StoreAuth)
+	return reflect.DeepEqual(normalizedPluginLoadingSettings(a), normalizedPluginLoadingSettings(b))
+}
+
+// normalizedPluginLoadingSettings applies the normalization a parsed config receives to
+// one side of the host-only comparison. The configs compared here may never have been
+// parsed from YAML: an in-memory runtime snapshot can replace h.cfg through SetConfig
+// between a request's baseline snapshot and its save, and such a snapshot can carry zero
+// values where a loaded config carries defaults. Comparing raw fields then reads the
+// reload as a plugin loading change made by the remote write, so both sides are normalized
+// first: an unset dir is the default dir, and absent or empty store sources and auth are
+// none. Values that differ after normalization still differ before it.
+func normalizedPluginLoadingSettings(p config.PluginsConfig) config.PluginsConfig {
+	dir, errDir := config.ResolvePluginsDir(p.Dir)
+	if errDir != nil {
+		// Only a tilde that cannot expand fails; keep the raw value so a broken dir
+		// still compares unequal to a working one.
+		dir = strings.TrimSpace(p.Dir)
+	}
+	out := config.PluginsConfig{
+		Enabled:   p.Enabled,
+		Dir:       dir,
+		StoreAuth: sdkpluginstore.NormalizeAuthConfigs(p.StoreAuth),
+	}
+	for _, source := range p.StoreSources {
+		if source = strings.TrimSpace(source); source != "" {
+			out.StoreSources = append(out.StoreSources, source)
+		}
+	}
+	return out
 }
 
 func (h *Handler) answerHostOnly(c *gin.Context, what string) {
