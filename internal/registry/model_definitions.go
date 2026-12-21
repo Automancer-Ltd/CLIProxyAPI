@@ -53,6 +53,66 @@ func GetClaudeModels() []*ModelInfo {
 	return cloneModelInfos(getModels().Claude)
 }
 
+// withMissingClaudeBuiltins appends estate-required Claude models that remote
+// router-for-me/models catalogs have not published yet, without overriding an
+// entry the loaded catalog already supplies.
+func withMissingClaudeBuiltins(models []*ModelInfo) []*ModelInfo {
+	present := make(map[string]struct{}, len(models))
+	for _, m := range models {
+		if m != nil && strings.TrimSpace(m.ID) != "" {
+			present[strings.ToLower(strings.TrimSpace(m.ID))] = struct{}{}
+		}
+	}
+	webSearch := true
+	builtins := []*ModelInfo{
+		{
+			ID:                  "claude-opus-5-6",
+			NativeCapabilities:  &NativeCapabilities{WebSearch: &webSearch},
+			Object:              "model",
+			Created:             1797811200,
+			OwnedBy:             "anthropic",
+			Type:                "claude",
+			DisplayName:         "Claude Opus 5.6",
+			Description:         "Anthropic's Claude Opus 5.6 model combining maximum intelligence with practical performance",
+			ContextLength:       1000000,
+			MaxCompletionTokens: 128000,
+			Thinking: &ThinkingSupport{
+				ZeroAllowed:    false,
+				DynamicAllowed: true,
+				Levels:         []string{"low", "medium", "high", "xhigh", "max"},
+			},
+			SupportedInputModalities:  []string{"text", "image"},
+			SupportedOutputModalities: []string{"text"},
+		},
+		{
+			ID:                  "claude-sonnet-5-6",
+			NativeCapabilities:  &NativeCapabilities{WebSearch: &webSearch},
+			Object:              "model",
+			Created:             1797811200,
+			OwnedBy:             "anthropic",
+			Type:                "claude",
+			DisplayName:         "Claude Sonnet 5.6",
+			Description:         "Anthropic's Claude Sonnet 5.6 agentic model for coding, tool use, and enterprise workflows",
+			ContextLength:       1000000,
+			MaxCompletionTokens: 128000,
+			Thinking: &ThinkingSupport{
+				ZeroAllowed:    false,
+				DynamicAllowed: true,
+				Levels:         []string{"low", "medium", "high", "xhigh", "max"},
+			},
+			SupportedInputModalities:  []string{"text", "image"},
+			SupportedOutputModalities: []string{"text"},
+		},
+	}
+	out := models
+	for _, b := range builtins {
+		if _, exists := present[b.ID]; !exists {
+			out = append(out, cloneModelInfo(b))
+		}
+	}
+	return out
+}
+
 // GetCopilotModels returns the Copilot presets from the active model catalog.
 func GetCopilotModels() []*ModelInfo {
 	return cloneModelInfos(getModels().Copilot)
