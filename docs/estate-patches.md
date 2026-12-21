@@ -56,6 +56,9 @@ covers, move what upstream relocated, and update this list in the same pull requ
 - **Native-file failover**: config watching and the standby's credential mirror (#61, automancer-ops
   `docs/hub-failover.md`).
 
+- **Private failure summaries** (t42378). When request logging is off, the middleware counts body bytes
+  for connection reuse without copying them. The file logger retains only route, ID, timing and status.
+  Model access logs omit query strings. Keep the opt-in detailed logging path separate during upstream syncs.
 - **Request spool sweep and private request logs** (`internal/logging/request_logger_temp_sweep.go`): request-body
   spools an earlier process left mid-request are deleted (at start and every 5 minutes, after a 10-minute grace),
   and the request logger writes its folders 0700 and files 0600 (t40334; [estate-hub.md](estate-hub.md), "Request

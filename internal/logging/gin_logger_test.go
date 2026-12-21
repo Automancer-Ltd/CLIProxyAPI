@@ -184,7 +184,7 @@ func TestGinLogrusLoggerEscapesEncodedNewlineInPath(t *testing.T) {
 	}
 }
 
-func TestGinLogrusLoggerKeepsMaskedQueryReadable(t *testing.T) {
+func TestGinLogrusLoggerOmitsModelQueries(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	logger := log.StandardLogger()
 	previousHooks := logger.ReplaceHooks(make(log.LevelHooks))
@@ -207,7 +207,7 @@ func TestGinLogrusLoggerKeepsMaskedQueryReadable(t *testing.T) {
 		t.Fatalf("log entries = %d, want 1", len(entries))
 	}
 	message := entries[0].Message
-	wantSuffix := `GET     "/v1/models?key=sk-0...cdef&limit=5"`
+	wantSuffix := `GET     "/v1/models"`
 	if !strings.HasSuffix(message, wantSuffix) {
 		t.Errorf("access log message = %q, want suffix %q", message, wantSuffix)
 	}

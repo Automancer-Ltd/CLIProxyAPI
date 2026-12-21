@@ -618,13 +618,18 @@ violations. If you roll back to a hub built before t39899, upstream auto-updates
 
 ## Request spools and error logs
 
-The hub copies request bodies to disk even with `request-log: false`: a body over 1 MiB is spooled into the
-logs directory (`request-log-parts-*`, beside the error logs; on m6 `~/.local/hub/auths-native/logs`) so that
-an error log can quote it, and error logs (`error-*.log`, the newest `error-logs-max-files`) keep the failed
-request's body. Those bodies are whole conversations: prompts, code and tool output.
+With `observability.logs.request-log: false`, the file logger writes a short summary for each failure.
+It records the registered route pattern, request ID, timestamp, duration and status, including an error
+reported after streaming starts. Match the ID to the access log. Model access logs omit query strings.
+The request logger does not spool the input or save headers, prompts, responses, upstream attempts,
+WebSocket transcripts or error text in this mode. Enabling detailed logging affects new requests only.
 
-A spool is deleted when its request ends, but a hub stopped mid-request (every release, failover and crash)
-never ends it. On 18 Dec 2026 m6 held 33 such spools, 100 MB, the oldest from 5 Nov (t40334). Since then:
+With `request-log: true`, detailed logs and temporary files can contain whole conversations, code and tool
+output. Keep this off for normal use. Existing files stay private and rotate as before. The newest
+`error-logs-max-files` error files are kept when a summary is written (zero disables cleanup).
+On m6 the directory is `~/.local/hub/auths-native/logs`.
+
+A stopped process can leave a detailed request spool behind. The following protections apply in both modes.
 
 - The hub sweeps its logs directory at start and every 5 minutes, and deletes `request-log-parts-*` folders and
   `request-body-*.tmp` / `response-body-*.tmp` files that were last changed before it started and more than
@@ -634,8 +639,6 @@ never ends it. On 18 Dec 2026 m6 held 33 such spools, 100 MB, the oldest from 5 
 - Everything the request logger writes is private to the hub's user: the logs folder and spool folders are
   created 0700, spools and request and error logs 0600 (upstream used 0755 and 0644). Files written before
   this change keep their mode until they rotate out.
-
-Error logs themselves are unchanged: they still quote the failed request, and `error-logs-max-files` bounds them.
 
 ## Stored tokens stay on the hub
 

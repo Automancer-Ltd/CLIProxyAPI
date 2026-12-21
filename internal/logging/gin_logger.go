@@ -53,6 +53,9 @@ func GinLogrusLogger() gin.HandlerFunc {
 		// Only generate request ID for AI API paths
 		var requestID string
 		if isAIAPIPath(path) {
+			// Model calls can carry client-supplied prompts and identifiers
+			// under arbitrary query names, even with request logging off.
+			raw = ""
 			generatedID, errGenerate := GenerateRequestID()
 			if errGenerate != nil {
 				log.WithError(errGenerate).Error("failed to generate request ID")

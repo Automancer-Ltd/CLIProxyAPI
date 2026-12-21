@@ -1496,7 +1496,8 @@ observability:
     # When exceeded, the oldest error log files are deleted. Default is 10. Set to 0 to disable cleanup.
     error-logs-max-files: 10
 
-    # Record proxy request/response logs. Management requests are excluded.
+    # Record detailed proxy requests and responses, which may contain private conversations.
+    # When false, error files contain only route, request ID, timing and status. Management requests are excluded.
     request-log: false
 
   usage:

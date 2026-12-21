@@ -50,6 +50,7 @@ type ResponseWriterWrapper struct {
 	ginContext          *gin.Context                // ginContext holds the Gin request context for mid-stream error inspection.
 	statusCode          int                         // statusCode stores the HTTP status code of the response.
 	headers             map[string][]string         // headers stores the response headers.
+	summaryLogger       errorSummaryLogger          // summaryLogger replaces logger when detailed file logging is off.
 	logOnErrorOnly      bool                        // logOnErrorOnly enables logging only when an error response is detected.
 	deferredAPICapture  *logging.DeferredAPICapture // deferredAPICapture retains bounded upstream request/response attempts for error logs.
 	hijacked            bool                        // hijacked reports whether the underlying connection was hijacked.
@@ -281,6 +282,9 @@ func (w *ResponseWriterWrapper) ensureHeadersCaptured() {
 // captureCurrentHeaders reads all headers from the underlying ResponseWriter and stores them
 // in the wrapper's headers map. It creates copies of the header values to prevent race conditions.
 func (w *ResponseWriterWrapper) captureCurrentHeaders() {
+	if w.summaryLogger != nil {
+		return
+	}
 	// Initialize headers map if needed
 	if w.headers == nil {
 		w.headers = make(map[string][]string)
@@ -375,26 +379,11 @@ func (w *ResponseWriterWrapper) Finalize(c *gin.Context) error {
 		defer w.requestInfo.deferredBodyCapture.Cleanup()
 	}
 	defer w.closeDeferredAPICapture(c)
-	if w.logger == nil {
+	if w.logger == nil && w.summaryLogger == nil {
 		return nil
 	}
-
-	finalStatusCode := w.statusCode
-	if finalStatusCode == 0 {
-		if statusWriter, ok := w.ResponseWriter.(interface{ Status() int }); ok {
-			finalStatusCode = statusWriter.Status()
-		} else {
-			finalStatusCode = 200
-		}
-	}
-
-	var slicesAPIResponseError []*interfaces.ErrorMessage
-	apiResponseError, isExist := c.Get("API_RESPONSE_ERROR")
-	if isExist {
-		if apiErrors, ok := apiResponseError.([]*interfaces.ErrorMessage); ok {
-			slicesAPIResponseError = apiErrors
-		}
-	}
+	finalStatusCode := w.effectiveStatusCode()
+	slicesAPIResponseError := extractAPIResponseErrors(c)
 	if finalStatusCode < http.StatusBadRequest {
 		if errStatus := actionableAPIResponseErrorStatus(slicesAPIResponseError); errStatus >= http.StatusBadRequest {
 			finalStatusCode = errStatus
@@ -402,6 +391,13 @@ func (w *ResponseWriterWrapper) Finalize(c *gin.Context) error {
 	}
 
 	hasAPIError := w.panicked || hasActionableError(c, finalStatusCode, slicesAPIResponseError)
+	if w.summaryLogger != nil {
+		if !hasAPIError {
+			return nil
+		}
+		info := w.requestInfo
+		return w.summaryLogger.LogErrorSummary(info.URL, info.RequestID, info.Timestamp, finalStatusCode)
+	}
 	forceLog := w.logOnErrorOnly && hasAPIError && !w.logger.IsEnabled()
 	websocketTimelineSource := w.extractWebsocketTimelineSource(c)
 	apiRequestSource := w.extractAPIRequestSource(c)
