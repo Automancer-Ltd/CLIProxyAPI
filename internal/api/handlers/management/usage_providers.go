@@ -3,6 +3,8 @@ package management
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	gjson "github.com/MoeForge/moego/ojson"
@@ -25,6 +28,13 @@ import (
 const (
 	usageWeekMinutes  = 7 * 24 * 60
 	usageMonthMinutes = 30 * 24 * 60
+)
+
+// fireworksAPIBase serves the Nexus plan usage the Fireworks Nexus desktop app reads;
+// stencilUsageURL serves the Stencil Cloud (omp pass) windows. Tests point them at a local server.
+var (
+	fireworksAPIBase = "https://api.fireworks.ai"
+	stencilUsageURL  = "https://cloud.stencil.so/v1/usage"
 )
 
 // metaUsageURL is Muse's key-mint call, which also reports the subscription windows.
@@ -100,6 +110,10 @@ func usageKind(auth *coreauth.Auth) string {
 	switch host := strings.ToLower(base.Hostname()); {
 	case host == "opencode.ai" && strings.Contains(base.Path, "/go"):
 		return "opencode-go"
+	case host == "api.fireworks.ai":
+		return "fireworks"
+	case host == "cloud.stencil.so":
+		return "stencil"
 	}
 	return ""
 }
@@ -182,6 +196,14 @@ var usageFetchers = map[string]usageFetcher{
 			return usageResult{}, err
 		}
 		return devinUsage(status), nil
+	},
+	"fireworks": fetchFireworksNexusUsage,
+	// Stencil Cloud's omp pass is shown, never routed: its config group has no models.
+	// Cloudflare there refuses Python-urllib's user agent (error 1010); the hub's own
+	// CLIProxyAPI/<version> is accepted (checked 21 Dec 2026).
+	"stencil": func(ctx context.Context, client *http.Client, _ *coreauth.Auth, token string) (usageResult, error) {
+		body, err := usageRequest(ctx, client, http.MethodGet, stencilUsageURL, nil, map[string]string{"Authorization": "Bearer " + token})
+		return parseStencilUsage(body), err
 	},
 	"opencode-go": func(ctx context.Context, client *http.Client, _ *coreauth.Auth, token string) (usageResult, error) {
 		body, err := usageRequest(ctx, client, http.MethodGet, "https://opencode.ai/zen/go/v1/usage", nil, map[string]string{"Authorization": "Bearer " + token})
@@ -423,7 +445,7 @@ func parseXAIUsage(body gjson.Result) usageResult {
 	return result
 }
 
-// parseAntigravityUsage reads the quota groups (the Gemini pool and the Claude/GPT pool)
+// parseAntigravityUsage reads the Gemini quota group (the retired Claude/GPT pool is skipped)
 // of buckets with a remaining fraction and a cadence. retrieveUserQuotaSummary wraps them
 // in response or summary and uses camelCase; agy usage --json (1.5.31) puts the same
 // groups under command.data in snake_case, and omits reset_time on an idle bucket.
@@ -438,6 +460,11 @@ func parseAntigravityUsage(body gjson.Result) usageResult {
 		label := group.Get("displayName").String()
 		if label == "" {
 			label = group.Get("name").String()
+		}
+		if antigravityThirdPartyGroup(label, group) {
+			// The third-party pool (Claude and GPT through Antigravity) is retired (t40988):
+			// nothing may spend it, so it is not reported.
+			continue
 		}
 		for _, bucket := range group.Get("buckets").Array() {
 			remaining := bucket.Get("remainingFraction")
@@ -455,6 +482,24 @@ func parseAntigravityUsage(body gjson.Result) usageResult {
 		}
 	}
 	return result
+}
+
+// antigravityThirdPartyGroup reports the Claude and GPT pool: agy names it "Claude and GPT
+// models" (or "Third-Party Models" on a Workspace seat) and its buckets "3p-weekly" and "3p-5h".
+func antigravityThirdPartyGroup(label string, group gjson.Result) bool {
+	name := strings.ToLower(label)
+	if strings.Contains(name, "third-party") || strings.Contains(name, "third party") ||
+		strings.Contains(name, "claude") || strings.Contains(name, "gpt") {
+		return true
+	}
+	for _, bucket := range group.Get("buckets").Array() {
+		for _, key := range []string{"id", "bucketId"} {
+			if strings.HasPrefix(strings.ToLower(bucket.Get(key).String()), "3p-") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func antigravityBucketMinutes(bucket gjson.Result) float64 {
@@ -585,6 +630,112 @@ func parseOpenCodeGoUsage(body gjson.Result, now time.Time) usageResult {
 				break
 			}
 		}
+	}
+	return result
+}
+
+// fireworksNexusPaths caches each credential's nexusPlanUsage path, so a steady-state
+// poll is one call. A 403 or 404 on the cached path drops it and the next poll looks again.
+var fireworksNexusPaths sync.Map
+
+// fetchFireworksNexusUsage reads the Fireworks Nexus plan with the API key itself:
+// the account (from /v1/accounts), its user (from /users), then that user's
+// nexusPlanUsage, the private call Fireworks' own Nexus desktop app makes.
+func fetchFireworksNexusUsage(ctx context.Context, client *http.Client, auth *coreauth.Auth, token string) (usageResult, error) {
+	headers := map[string]string{"Authorization": "Bearer " + token}
+	cacheKey := usageTokenCacheKey(auth, token)
+	if cached, ok := fireworksNexusPaths.Load(cacheKey); ok {
+		body, err := usageRequest(ctx, client, http.MethodGet, fireworksAPIBase+cached.(string), nil, headers)
+		var httpErr usageHTTPError
+		if errors.As(err, &httpErr) && (httpErr.status == http.StatusNotFound || httpErr.status == http.StatusForbidden) {
+			fireworksNexusPaths.Delete(cacheKey)
+		}
+		return parseFireworksNexusUsage(body), err
+	}
+	accounts, err := usageRequest(ctx, client, http.MethodGet, fireworksAPIBase+"/v1/accounts", nil, headers)
+	if err != nil {
+		return usageResult{}, fmt.Errorf("fireworks accounts: %w", err)
+	}
+	var lastErr error = errors.New("fireworks: no account with a Nexus plan user")
+	for _, account := range accounts.Get("accounts").Array() {
+		accountID := usageLastSegment(account.Get("name").String())
+		if accountID == "" {
+			continue
+		}
+		users, errUsers := usageRequest(ctx, client, http.MethodGet, fireworksAPIBase+"/v1/accounts/"+url.PathEscape(accountID)+"/users", nil, headers)
+		if errUsers != nil {
+			lastErr = fmt.Errorf("fireworks users: %w", errUsers)
+			continue
+		}
+		for _, user := range users.Get("users").Array() {
+			userID := usageLastSegment(user.Get("name").String())
+			if userID == "" || user.Get("serviceAccount").Bool() {
+				continue
+			}
+			path := "/v1/accounts/" + url.PathEscape(accountID) + "/users/" + url.PathEscape(userID) + "/nexusPlanUsage"
+			body, errUsage := usageRequest(ctx, client, http.MethodGet, fireworksAPIBase+path, nil, headers)
+			if errUsage != nil {
+				lastErr = fmt.Errorf("fireworks nexus usage: %w", errUsage)
+				continue
+			}
+			fireworksNexusPaths.Store(cacheKey, path)
+			return parseFireworksNexusUsage(body), nil
+		}
+	}
+	return usageResult{}, lastErr
+}
+
+// usageTokenCacheKey ties a cached lookup to the credential and its key, so a
+// rotated key looks again.
+func usageTokenCacheKey(auth *coreauth.Auth, token string) string {
+	id := ""
+	if auth != nil {
+		id = auth.ID
+	}
+	sum := sha256.Sum256([]byte(token))
+	return id + "|" + hex.EncodeToString(sum[:8])
+}
+
+func usageLastSegment(name string) string {
+	name = strings.TrimRight(strings.TrimSpace(name), "/")
+	if i := strings.LastIndex(name, "/"); i >= 0 {
+		name = name[i+1:]
+	}
+	return name
+}
+
+// parseFireworksNexusUsage reads nexusPlanUsage: the monthly plan window and the
+// rolling 5-hour window, each a used percent with start and end times.
+func parseFireworksNexusUsage(body gjson.Result) usageResult {
+	var result usageResult
+	if monthly := body.Get("monthly"); monthly.IsObject() && monthly.Get("usedPercent").Exists() {
+		window := coreauth.UsageWindow{UsedPercent: monthly.Get("usedPercent").Float(), ResetAt: usageTime(monthly.Get("endTime"))}
+		if start := usageTime(monthly.Get("startTime")); !start.IsZero() && window.ResetAt.After(start) {
+			window.WindowMinutes = window.ResetAt.Sub(start).Minutes()
+		}
+		result.windows = append(result.windows, window)
+	}
+	if rolling := body.Get("rollingWindow"); rolling.IsObject() && rolling.Get("usedPercent").Exists() {
+		result.windows = append(result.windows, coreauth.UsageWindow{UsedPercent: rolling.Get("usedPercent").Float(),
+			WindowMinutes: 300, ResetAt: usageTime(rolling.Get("endTime"))})
+	}
+	return result
+}
+
+// parseStencilUsage reads Stencil Cloud's /v1/usage: the plan name and the
+// rolling 5-hour and weekly windows as used fractions with Unix-second resets.
+func parseStencilUsage(body gjson.Result) usageResult {
+	result := usageResult{plan: strings.TrimSpace(body.Get("plan.name").String())}
+	for _, window := range []struct {
+		key     string
+		minutes float64
+	}{{"rolling5h", 300}, {"weekly7d", usageWeekMinutes}} {
+		value := body.Get("windows." + window.key)
+		if !value.IsObject() || !value.Get("usedFraction").Exists() {
+			continue
+		}
+		result.windows = append(result.windows, coreauth.UsageWindow{UsedPercent: value.Get("usedFraction").Float() * 100,
+			WindowMinutes: window.minutes, ResetAt: usageTime(value.Get("resetsAt"))})
 	}
 	return result
 }
