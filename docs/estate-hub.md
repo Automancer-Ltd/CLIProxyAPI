@@ -106,6 +106,10 @@ To read an additional account, sign the official CLI in on a separate trusted SS
 `routing.usage-refresh.antigravity-cli-hosts`, map the account's lowercase email to that host's SSH alias.
 The hub uses the host's `~/.local/bin/agy` and checks `agy login --status` before and after each reading.
 It calls each CLI at most once per 15 minutes for usage and reports unavailable when no matching session has a reading.
+A Google Workspace (Gemini Team) seat, such as `hello@waseemilyas.uk` read on auto-bee, gets a successful reply with
+empty buckets and "Contact your administrator for usage details": Google keeps no per-user figure for those seats
+(google-antigravity/antigravity-cli issue 2628). The hub reports it as "Google reports no per-user usage for this
+Workspace seat" in the error field and invents no percentage. The hub makes no direct Google quota call for Antigravity.
 
 ## OpenCode Go and the other API-key upstreams
 
@@ -298,23 +302,24 @@ oauth:
       - {name: gemini-3.1-flash-lite, alias: gemini-3.1-flash-lite-preview, fork: true}
 ```
 
-In Gemini API-key mode agy lists only Gemini models. Claude through agy uses the hub's ids
-(`claude-opus-5-5-high`, `claude-sonnet-5-5-high`); agy sends the effort, so run Sonnet with
-`--effort medium` and Opus with `--effort high`. Do not alias a plain Claude id
-(`claude-opus-5-5`) onto Antigravity: if the list were emptied, ordinary Claude traffic for that
-id would rotate onto Antigravity.
+**The third-party pool is retired** (Waseem, 19 Dec 2026, t40988; hub side t42450, 21 Dec 2026). Antigravity's
+"Claude and GPT models" pool is no longer spent: `oauth.excluded-models.antigravity` on m6 lists `claude-*` and
+`gpt-*` beside `gemini-4-argon*`, so agy's key lists no Claude or GPT id and a request for one (for example
+`claude-sonnet-5-5-high`) answers 400 `model_not_found`. Gemini ids are unchanged. The usage refresher no longer
+reports that pool's windows. Do not alias a Claude or GPT id onto Antigravity. Rollback: restore
+`~/.local/hub/config.yaml.pre-hub-apply-20261221T165314Z-78880` on m6 through `hub-apply.py config` (that backup
+predates the Stencil group too, so re-add it afterwards if it should stay).
 
-agy 1.5.1 reaches such a model through its bare custom-model form, with no host in it:
+agy reaches a model it does not list through its bare custom-model form, with no host in it:
 
 ```sh
 GEMINI_API_KEY=<agy's key> GOOGLE_GEMINI_BASE_URL=<hub base URL> \
-  agy --settings '{"modelProvider":"gemini"}' --model gemini-api://claude-sonnet-5-5-high --effort medium
+  agy --settings '{"modelProvider":"gemini"}' --model gemini-api://gemini-4-neon --effort medium
 ```
 
-agy sends that to `<base>/v1beta/models/claude-sonnet-5-5-high:streamGenerateContent?alt=sse` with
-`thinkingLevel: MEDIUM`; `gemini-api://claude-opus-5-5-high --effort high` sends `HIGH` (captured 5
-Nov 2026). The hub's ordinary Gemini route serves it, so the pairing applies unchanged. Do not put
-a host in the form: `gemini-api://<host:port>/models/<id>` is sent as model `<host:port>/models/<id>`.
+agy sends that to `<base>/v1beta/models/gemini-4-neon:streamGenerateContent?alt=sse` with `thinkingLevel: MEDIUM`
+(the form was captured 5 Nov 2026). Do not put a host in the form: `gemini-api://<host:port>/models/<id>` is sent
+as model `<host:port>/models/<id>`.
 `modelProvider: gemini` can live in agy's `~/.gemini/antigravity-cli/settings.json`; the custom
 model must be passed with `--model` (a `model` setting is ignored for it), and `--effort` works only
 on the command line.
@@ -442,7 +447,7 @@ routing:
   usage-refresh:
     interval: "10m"   # empty or 0 turns it off (the default)
     providers: []     # claude, codex, kimi, xai, antigravity, meta,
-                      # opencode-go; empty means all of them
+                      # opencode-go, fireworks, stencil; empty means all of them
 ```
 
 - An account is polled when its last poll is older than `interval` and, for Claude and Codex, it has
@@ -451,7 +456,8 @@ routing:
   also polled for visibility; polling never enables them for requests. Muse is polled at most every
   three hours whatever the interval: Meta locks out a login that is polled often.
 - API keys from the config file (`openai-compatibility`) are polled when their `base-url` points at
-  a service with a usage endpoint: `opencode.ai/zen/go` (`opencode-go`). The retired DeepSeek direct,
+  a service with a usage endpoint: `opencode.ai/zen/go` (`opencode-go`), `api.fireworks.ai` (`fireworks`, the
+  Nexus plan) and `cloud.stencil.so` (`stencil`, the omp pass). The retired DeepSeek direct,
   CommandCode, Z.AI, Qwen Cloud and Mistral hosts have no probe (t39210, t40997, t41007). The name
   given to the entry does not matter. Any other API key, including Claude, Codex and Gemini keys,
   is not polled.
@@ -485,10 +491,23 @@ routing:
 | Codex banked resets | `GET chatgpt.com/backend-api/wham/rate-limit-reset-credits`, same headers plus `OpenAI-Beta: codex-1` | each available banked reset and its expiry. A failed read keeps the last list |
 | Kimi | `GET api.kimi.com/coding/v1/usages` | membership level (plan); 5-hour, weekly and monthly pools as used ratios, or the older used/limit counts |
 | Grok (`xai`) | `GET cli-chat-proxy.grok.com/v1/billing?format=credits`, `x-xai-token-auth: xai-grok-cli` | subscription tier; credit used percent for the billing period and its end |
-| Antigravity | `POST daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary` with the project | remaining fraction and reset per pool (Gemini, Claude and GPT) for the 5-hour and weekly buckets |
+| Antigravity | the official `agy usage --json` only (see [Config](#config)); no Google API call | remaining fraction and reset of the Gemini pool's 5-hour and weekly buckets. The retired Claude and GPT pool is skipped; a Workspace seat reports that Google gives no per-user figure |
 | Devin | `POST server.codeium.com/exa.seat_management_pb.SeatManagementService/GetUserStatus` with the CLI login's session token (the call the Devin executor makes; CodexBar instead reads app.devin.ai with a browser session) | plan; daily and weekly remaining percent and resets. These replace the windows the executor records |
 | Muse (`meta`) | `POST api.meta.ai/muse-code/key` with the device (`dca:`) token in the Authorization header, an empty body, `x-api-version: 1.0.0` and the current Muse user agent | tier name; short window and weekly used percent and resets, from `subs_usage`. The key this call mints is discarded. A body that repeats the token, or the old `muse-code/1.0.2` user agent, returns the plan with `subs_usage` left out (t29199) |
 | OpenCode Go (API key) | `GET opencode.ai/zen/go/v1/usage` | rolling 5-hour, weekly and monthly used percent and resets |
+| Fireworks Nexus (`fireworks`, API key) | with the group's own key as Bearer: `GET api.fireworks.ai/v1/accounts` (account id), `/v1/accounts/<a>/users` (user id), then `/v1/accounts/<a>/users/<u>/nexusPlanUsage`, the private call Fireworks' own Nexus desktop app reads. The ids are cached, so a steady poll is one call | the monthly window (length from its start and end, reset at its end) and the rolling 5-hour window, as used percent. No plan name |
+| Stencil omp pass (`stencil`, API key) | `GET cloud.stencil.so/v1/usage`, `Authorization: Bearer <sk-omp- key>`, with the hub's `CLIProxyAPI/<version>` user agent (Cloudflare there refuses Python-urllib's with error 1010) | plan name; rolling 5-hour and weekly windows as `usedFraction` × 100, with their `resetsAt` |
+
+**omp pass: shown, never routed** (Waseem, 21 Dec 2026, t42450). Waseem's Stencil Cloud omp pass (Pro) appears in
+Subscriptions, but no traffic goes through it. It is the `stencil` group in m6's `api-keys.openai-compatibility`, with
+`base-url: https://cloud.stencil.so/v1`, its key (BWS `AUT_STENCIL_OMP_PASS_API_KEY`) and `models: []`. A group with
+no models registers no model id, so it is in no catalogue, no consume-first candidate list and no pin match: a request
+for `stencil` answers 400 `model_not_found`, and `X-CPA-Account: stencil` answers 400 `account_not_found`. It is
+deliberately not `disabled`, held or pin-only, because the Tracker's allowances read treats those as unusable and greys
+the row out. Never add a model to it. `go test ./sdk/cliproxy -run TestOpenAICompatGroupWithoutModelsServesNothing`
+covers the rule. It went in with hub-apply run `20261221T165314Z-78880` (with the Antigravity exclusions above);
+rollback: restore `~/.local/hub/config.yaml.pre-hub-apply-20261221T165314Z-78880` through `hub-apply.py config`. The
+standbys' `mirror-current/config.yaml` follow m6 on the next mirror pass.
 
 ## Dashboard
 

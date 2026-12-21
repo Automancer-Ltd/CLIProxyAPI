@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	gjson "github.com/MoeForge/moego/ojson"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
@@ -165,5 +166,45 @@ func TestAgyUsageIgnoresUnattributedSavedQuota(t *testing.T) {
 		if kept := !store.getFor(auth).FetchedAt.IsZero(); kept != (email == "w@example.test") {
 			t.Fatalf("saved quota for %q: kept=%t", email, kept)
 		}
+	}
+}
+
+// The retired third-party pool (Claude and GPT through Antigravity) is never reported;
+// the Gemini windows are (t42450). Shape captured from agy on m6, 21 Dec 2026.
+func TestAntigravityUsageSkipsThirdPartyPool(t *testing.T) {
+	body := gjson.Parse(`{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+		{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.69,"reset_time":"2026-12-27T20:33:43Z"},
+			{"id":"gemini-5h","window":"5h","remaining_fraction":0.98,"reset_time":"2026-12-21T21:40:27Z"}]},
+		{"name":"Claude and GPT models","buckets":[{"id":"3p-weekly","window":"weekly","remaining_fraction":1},{"id":"3p-5h","window":"5h","remaining_fraction":1}]},
+		{"name":"Pool","buckets":[{"id":"3p-5h","window":"5h","remaining_fraction":0.5}]}]}}}`)
+	res := parseAntigravityUsage(body)
+	if len(res.windows) != 2 {
+		t.Fatalf("windows = %+v, want the two Gemini windows only", res.windows)
+	}
+	for _, w := range res.windows {
+		if w.Label != "Gemini Models" {
+			t.Fatalf("window %+v is not the Gemini pool", w)
+		}
+	}
+}
+
+// A Google Workspace seat succeeds with empty buckets and sends the user to the
+// administrator; that is reported plainly, with no invented figure (t42450).
+func TestAgyUsageWorkspaceSeatSaysSo(t *testing.T) {
+	seat := `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+		{"name":"Gemini Models","description":"Your Gemini usage draws from your quota, with optional pay-as-you-go overages managed by your administrator. Contact your administrator for usage details.","buckets":[]},
+		{"name":"Third-Party Models","description":"Not included in base quota. Usage is billed pay-as-you-go. Contact your administrator for access.","buckets":[]}]}}}`
+	out, runs := []string{seat}, 0
+	r, _ := newTestAgyReader(&out, &runs)
+	res, readAt, err := r.read(context.Background())
+	if !errors.Is(err, errAgyWorkspaceSeat) || !readAt.IsZero() || len(res.windows) != 0 {
+		t.Fatalf("got %+v %v %v, want the Workspace seat message and no reading", res, readAt, err)
+	}
+	if err.Error() != "Google reports no per-user usage for this Workspace seat" {
+		t.Fatalf("message = %q", err.Error())
+	}
+	empty := `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[]}]}}}`
+	if agyWorkspaceSeat(gjson.Parse(empty)) {
+		t.Fatal("empty buckets without the administrator wording are not a Workspace seat")
 	}
 }

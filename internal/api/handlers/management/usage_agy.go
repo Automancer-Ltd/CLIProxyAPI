@@ -30,6 +30,29 @@ const (
 
 var errAgyUsageUnavailable = errors.New("agy usage unavailable")
 
+// errAgyWorkspaceSeat is a Google Workspace (Gemini Team) seat: agy succeeds but Google
+// keeps the figures with the administrator and gives no per-user number
+// (google-antigravity/antigravity-cli issue 2628). No percentage is invented for it.
+var errAgyWorkspaceSeat = errors.New("Google reports no per-user usage for this Workspace seat")
+
+// agyWorkspaceSeat reports a successful agy reading whose groups all have empty buckets
+// and point at the administrator for usage details.
+func agyWorkspaceSeat(body gjson.Result) bool {
+	if !strings.EqualFold(body.Get("status").String(), "SUCCESS") {
+		return false
+	}
+	admin := false
+	for _, group := range body.Get("command.data.groups").Array() {
+		if len(group.Get("buckets").Array()) > 0 {
+			return false
+		}
+		if strings.Contains(strings.ToLower(group.Get("description").String()), "contact your administrator for usage details") {
+			admin = true
+		}
+	}
+	return admin
+}
+
 // agyUsageReader caches one official CLI session's quota and the account that produced it.
 type agyUsageReader struct {
 	mu        sync.Mutex
@@ -182,6 +205,8 @@ func (r *agyUsageReader) readAccount(ctx context.Context) (usageResult, time.Tim
 		switch res := parseAntigravityUsage(body); {
 		case !gjson.ValidBytes(raw) || !body.Get("command.data.groups").Exists():
 			err = fmt.Errorf("%w: no allowance in output (signed out?)", errAgyUsageUnavailable)
+		case len(res.windows) == 0 && agyWorkspaceSeat(body):
+			err = errAgyWorkspaceSeat
 		case len(res.windows) == 0:
 			err = fmt.Errorf("%w: no allowance windows", errAgyUsageUnavailable)
 		default:

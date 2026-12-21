@@ -123,7 +123,7 @@ func TestUsageParsersReadProviderShapes(t *testing.T) {
 			{"bucketId":"gemini-5h","remainingFraction":0.75},{"window":"weekly","remaining":{"remainingFraction":1}},{"bucketId":"x","disabled":true,"remainingFraction":0}]}]}}`)),
 			"", []coreauth.UsageWindow{{Label: "Gemini", UsedPercent: 25, WindowMinutes: 300}, {Label: "Gemini", WindowMinutes: 10080}}},
 		// agy usage --json (1.5.31) nests the same groups under command.data in snake_case.
-		// An idle bucket omits reset_time, so that window stays untimed rather than invented.
+		// The retired Claude and GPT pool is not reported (t42450).
 		{"antigravity agy usage --json", parseAntigravityUsage(gjson.Parse(`{"command":{"data":{"groups":[
 			{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.25399550795555115,"reset_time":"2026-12-20T20:33:43Z"},
 			{"id":"gemini-5h","window":"5h","remaining_fraction":0.9646050930023193,"reset_time":"2026-12-16T02:01:09Z"}]},
@@ -131,9 +131,7 @@ func TestUsageParsersReadProviderShapes(t *testing.T) {
 			{"id":"3p-5h","window":"5h","remaining_fraction":1}]}]}}}`)),
 			"", []coreauth.UsageWindow{
 				{Label: "Gemini Models", UsedPercent: 74.60044920444489, WindowMinutes: 10080, ResetAt: time.Date(2026, 12, 20, 20, 33, 43, 0, time.UTC)},
-				{Label: "Gemini Models", UsedPercent: 3.5394906997680664, WindowMinutes: 300, ResetAt: time.Date(2026, 12, 16, 2, 1, 9, 0, time.UTC)},
-				{Label: "Claude and GPT models", UsedPercent: 29.615318775177002, WindowMinutes: 10080, ResetAt: time.Date(2026, 12, 21, 14, 3, 46, 0, time.UTC)},
-				{Label: "Claude and GPT models", WindowMinutes: 300}}},
+				{Label: "Gemini Models", UsedPercent: 3.5394906997680664, WindowMinutes: 300, ResetAt: time.Date(2026, 12, 16, 2, 1, 9, 0, time.UTC)}}},
 		// A signed-out CLI, a missing binary and a stale body with no groups are an unknown reading.
 		{"antigravity no reading", parseAntigravityUsage(gjson.Parse(`{"status":"ERROR","error":"Please sign in to view account usage."}`)),
 			"", nil},
@@ -243,6 +241,8 @@ func TestUsageKindMatchesAPIKeysByBaseURL(t *testing.T) {
 		"https://open.bigmodel.cn/api/coding/paas/v4":                 "",
 		"https://token-plan.maas.qwencloudapi.com/compatible-mode/v1": "",
 		"https://opencode.ai/zen/go/v1":                               "opencode-go",
+		"https://api.fireworks.ai/inference/v1":                       "fireworks",
+		"https://cloud.stencil.so/v1":                                 "stencil",
 		"https://api.mistral.ai/v1":                                   "", // retired: no allowance probe returns
 		"https://opencode.ai/zen/v1":                                  "",
 		"http://automancer-vps:8100/v1":                               "",
@@ -584,5 +584,86 @@ func TestUsageClaudeUserAgentFallsBack(t *testing.T) {
 	ctx := context.WithValue(context.Background(), usageUserAgentKey{}, "claude-cli/9.9.9 (external, cli)")
 	if got := usageClaudeUserAgent(ctx); got != "claude-cli/9.9.9 (external, cli)" {
 		t.Fatalf("baseline = %q", got)
+	}
+}
+
+// Fireworks Nexus usage comes from the API key itself: account, user, then
+// nexusPlanUsage. The ids are cached, so a later poll is one call (t42450).
+func TestFireworksNexusUsageByAPI(t *testing.T) {
+	var paths []string
+	var badAuth bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		if r.Header.Get("Authorization") != "Bearer fw-test" {
+			badAuth = true
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/accounts":
+			_, _ = w.Write([]byte(`{"accounts":[{"name":"accounts/acme","displayName":"Acme"}]}`))
+		case "/v1/accounts/acme/users":
+			_, _ = w.Write([]byte(`{"users":[{"name":"accounts/acme/users/bot","serviceAccount":true},{"name":"accounts/acme/users/owner","serviceAccount":false}]}`))
+		case "/v1/accounts/acme/users/owner/nexusPlanUsage":
+			_, _ = w.Write([]byte(`{"monthly":{"startTime":"2026-12-09T00:00:00Z","endTime":"2027-01-09T00:00:00Z","usedPercent":20.13},
+				"rollingWindow":{"startTime":"2026-12-21T13:21:59Z","endTime":"2026-12-21T18:21:59Z","usedPercent":4.94},"overageStatus":"OVERAGE_STATUS_ACTIVE"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	original := fireworksAPIBase
+	fireworksAPIBase = server.URL
+	t.Cleanup(func() { fireworksAPIBase = original; fireworksNexusPaths.Clear() })
+
+	auth := &coreauth.Auth{ID: "fireworks-test", Attributes: map[string]string{"source": "config:fireworks-nexus[1]", "base_url": "https://api.fireworks.ai/inference/v1"}}
+	want := []coreauth.UsageWindow{
+		{UsedPercent: 20.13, WindowMinutes: 31 * 24 * 60, ResetAt: time.Date(2027, 1, 9, 0, 0, 0, 0, time.UTC)},
+		{UsedPercent: 4.94, WindowMinutes: 300, ResetAt: time.Date(2026, 12, 21, 18, 21, 59, 0, time.UTC)},
+	}
+	for poll := 1; poll <= 2; poll++ {
+		result, err := usageFetchers[usageKind(auth)](context.Background(), server.Client(), auth, "fw-test")
+		if err != nil {
+			t.Fatalf("poll %d: %v", poll, err)
+		}
+		if result.plan != "" || fmt.Sprint(result.windows) != fmt.Sprint(want) {
+			t.Fatalf("poll %d = %q %+v, want %+v", poll, result.plan, result.windows, want)
+		}
+	}
+	if badAuth {
+		t.Fatal("a request did not carry the API key as Bearer")
+	}
+	if got := strings.Join(paths, " "); got != "/v1/accounts /v1/accounts/acme/users /v1/accounts/acme/users/owner/nexusPlanUsage /v1/accounts/acme/users/owner/nexusPlanUsage" {
+		t.Fatalf("requests = %s, want discovery once then one call per poll", got)
+	}
+}
+
+// The Stencil omp pass is read from /v1/usage with the hub's own user agent:
+// rolling 5-hour and weekly windows from used fractions, and the plan name (t42450).
+func TestStencilUsage(t *testing.T) {
+	var agent, authz string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		agent, authz = r.Header.Get("User-Agent"), r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"plan":{"status":"active","tier":"t2","name":"Pro","interval":"3m","periodEnd":1805411918,"exempt":false},
+			"windows":{"rolling5h":{"usedFraction":0.0055,"resetsAt":1797888738,"state":"ok"},"weekly7d":{"usedFraction":0.3142,"resetsAt":1798299022,"state":"ok"}},
+			"resets":{"available":0},"pollAfter":15}`))
+	}))
+	defer server.Close()
+	original := stencilUsageURL
+	stencilUsageURL = server.URL
+	t.Cleanup(func() { stencilUsageURL = original })
+
+	auth := &coreauth.Auth{ID: "stencil-test", Attributes: map[string]string{"source": "config:stencil[1]", "base_url": "https://cloud.stencil.so/v1"}}
+	result, err := usageFetchers[usageKind(auth)](context.Background(), server.Client(), auth, "sk-omp-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if authz != "Bearer sk-omp-test" || !strings.HasPrefix(agent, "CLIProxyAPI/") {
+		t.Fatalf("authorization %q agent %q", authz, agent)
+	}
+	if result.plan != "Pro" || len(result.windows) != 2 ||
+		math.Abs(result.windows[0].UsedPercent-0.55) > 1e-9 || result.windows[0].WindowMinutes != 300 || result.windows[0].ResetAt.Unix() != 1797888738 ||
+		math.Abs(result.windows[1].UsedPercent-31.42) > 1e-9 || result.windows[1].WindowMinutes != usageWeekMinutes || result.windows[1].ResetAt.Unix() != 1798299022 {
+		t.Fatalf("result = %q %+v", result.plan, result.windows)
 	}
 }
