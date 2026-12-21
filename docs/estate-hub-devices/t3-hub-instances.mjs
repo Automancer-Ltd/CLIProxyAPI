@@ -70,7 +70,7 @@ if (dryRun) process.exit(0);
 const patch = {
   providerInstances,
   defaultRuntimeMode: 'full-access',
-  defaultModelSelection: { instanceId: 'claude-hub', model: 'claude-opus-5-5' },
+  defaultModelSelection: { instanceId: 'claude-hub', model: 'claude-opus-5-6' },
   textGenerationModelSelection: { instanceId: 'codex-hub', model: 'gpt-6-luna', options: [{ id: 'reasoningEffort', value: 'low' }] },
   usageLimitSources: { hub: { kind: 'cliproxy', label: 'Estate hub', url: HUB, managementKey: MGMT, enabled: true } },
 };
