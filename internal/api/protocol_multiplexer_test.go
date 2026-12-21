@@ -383,8 +383,8 @@ func TestServerRejectsIncompleteUnauthenticatedRequestBodiesPromptly(t *testing.
 						break
 					}
 				}
-				if !foundBodyInLog {
-					t.Fatalf("expected authenticated request body to be captured in logs")
+				if foundBodyInLog != mode.requestLog {
+					t.Fatalf("authenticated body logged = %v, request-log = %v", foundBodyInLog, mode.requestLog)
 				}
 			}
 			if srv.server == nil || srv.server.ReadHeaderTimeout <= 0 {

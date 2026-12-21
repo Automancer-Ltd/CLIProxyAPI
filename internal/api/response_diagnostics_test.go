@@ -48,6 +48,13 @@ func TestCodexSearchReadErrorDiagnosticInDownstreamLog(t *testing.T) {
 			if errRead != nil {
 				t.Fatal(errRead)
 			}
+			if !fullLog {
+				summary := string(data)
+				if !strings.Contains(summary, "Status: 502") || strings.Contains(summary, "partial") || strings.Contains(summary, io.ErrUnexpectedEOF.Error()) || strings.Contains(summary, recorder.Body.String()) {
+					t.Fatal("expected status without upstream or downstream content")
+				}
+				return
+			}
 			before, response, found := strings.Cut(string(data), "=== RESPONSE ===\n")
 			if !found || !strings.Contains(response, "Error: "+io.ErrUnexpectedEOF.Error()+"\n\nHeaders:\n") || !strings.Contains(response, "\nBody:\n"+recorder.Body.String()) {
 				t.Fatalf("response diagnostic missing:\n%s", data)

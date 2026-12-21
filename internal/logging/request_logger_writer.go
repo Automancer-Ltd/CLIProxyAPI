@@ -23,6 +23,30 @@ var (
 	sanitizeFilenameMultiHyphenPattern  = regexp.MustCompile(`-+`)
 )
 
+// LogErrorSummary accepts only server-generated metadata. A route is the
+// registered pattern, never the incoming URL, path parameters or query.
+func (l *FileRequestLogger) LogErrorSummary(route, requestID string, started time.Time, status int) error {
+	if route == "" {
+		route = "unmatched"
+	}
+	if err := l.ensureLogsDir(); err != nil {
+		return err
+	}
+	f, _, err := createUniqueLogFile(l.logsDir, l.generateErrorFilename(route, requestID))
+	if err != nil {
+		return err
+	}
+	_, errWrite := fmt.Fprintf(f, "Timestamp: %s\nRoute: %s\nRequest ID: %s\nStatus: %d\nDuration: %s\n", started.UTC().Format(time.RFC3339Nano), route, requestID, status, time.Since(started))
+	errClose := f.Close()
+	if errCleanup := l.cleanupOldErrorLogs(); errCleanup != nil {
+		log.WithError(errCleanup).Warn("failed to clean up old error logs")
+	}
+	if errWrite != nil {
+		return errWrite
+	}
+	return errClose
+}
+
 // LogRequest logs a complete non-streaming request/response cycle to a file.
 //
 // Parameters:
@@ -68,11 +92,16 @@ func (l *FileRequestLogger) LogRequestWithOptionsAndAllSources(url, method strin
 func (l *FileRequestLogger) logRequestWithSources(url, method string, requestHeaders map[string][]string, body []byte, statusCode int, responseHeaders map[string][]string, response, websocketTimeline []byte, websocketTimelineSource *FileBodySource, apiRequest []byte, apiRequestSource *FileBodySource, apiResponse []byte, apiResponseSource *FileBodySource, apiWebsocketTimeline []byte, apiWebsocketTimelineSource *FileBodySource, apiResponseErrors []*interfaces.ErrorMessage, force bool, requestID string, requestTimestamp, apiResponseTimestamp time.Time) error {
 	defer cleanupFileBodySources(websocketTimelineSource, apiRequestSource, apiResponseSource, apiWebsocketTimelineSource)
 
-	if !l.enabled && !force {
+	// A forced write from a caller without a trusted route pattern has no
+	// safe URL to log. Never send a forced dump through the full formatter.
+	if force {
+		return l.LogErrorSummary("", requestID, requestTimestamp, statusCode)
+	}
+	if !l.IsEnabled() {
 		return nil
 	}
 
-	if l.homeEnabled && l.enabled {
+	if l.homeEnabled {
 		responseToWrite, decompressErr := l.decompressResponse(responseHeaders, response)
 		if decompressErr != nil {
 			responseToWrite = response
@@ -115,7 +144,7 @@ func (l *FileRequestLogger) logRequestWithSources(url, method string, requestHea
 
 	// Generate filename with request ID
 	filename := l.generateFilename(url, requestID)
-	if (force && !l.enabled) || (statusCode >= 400 && statusCode != 499) {
+	if statusCode >= 400 && statusCode != 499 {
 		filename = l.generateErrorFilename(url, requestID)
 	}
 
@@ -175,12 +204,6 @@ func (l *FileRequestLogger) logRequestWithSources(url, method string, requestHea
 		return fmt.Errorf("failed to write log file: %w", writeErr)
 	}
 
-	if force && !l.enabled {
-		if errCleanup := l.cleanupOldErrorLogs(); errCleanup != nil {
-			log.WithError(errCleanup).Warn("failed to clean up old error logs")
-		}
-	}
-
 	return nil
 }
 
@@ -197,7 +220,7 @@ func (l *FileRequestLogger) logRequestWithSources(url, method string, requestHea
 //   - StreamingLogWriter: A writer for streaming response chunks
 //   - error: An error if logging initialization fails, nil otherwise
 func (l *FileRequestLogger) LogStreamingRequest(url, method string, headers map[string][]string, body []byte, requestID string) (StreamingLogWriter, error) {
-	if !l.enabled {
+	if !l.IsEnabled() {
 		return &NoOpStreamingLogWriter{}, nil
 	}
 
@@ -396,7 +419,8 @@ func (l *FileRequestLogger) sanitizeForFilename(path string) string {
 
 // cleanupOldErrorLogs keeps only the newest errorLogsMaxFiles forced error log files.
 func (l *FileRequestLogger) cleanupOldErrorLogs() error {
-	if l.errorLogsMaxFiles <= 0 {
+	limit := int(l.errorLogsMaxFiles.Load())
+	if limit <= 0 {
 		return nil
 	}
 
@@ -427,7 +451,7 @@ func (l *FileRequestLogger) cleanupOldErrorLogs() error {
 		files = append(files, logFile{name: name, modTime: info.ModTime()})
 	}
 
-	if len(files) <= l.errorLogsMaxFiles {
+	if len(files) <= limit {
 		return nil
 	}
 
@@ -435,7 +459,7 @@ func (l *FileRequestLogger) cleanupOldErrorLogs() error {
 		return files[i].modTime.After(files[j].modTime)
 	})
 
-	for _, file := range files[l.errorLogsMaxFiles:] {
+	for _, file := range files[limit:] {
 		if errRemove := os.Remove(filepath.Join(l.logsDir, file.name)); errRemove != nil {
 			log.WithError(errRemove).Warnf("failed to remove old error log: %s", file.name)
 		}

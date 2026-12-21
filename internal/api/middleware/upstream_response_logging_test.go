@@ -97,6 +97,12 @@ func TestLocalErrorsAreSeparateFromUpstreamResponses(t *testing.T) {
 						t.Fatal(errRead)
 					}
 					text := string(data)
+					if !fullLog {
+						if !strings.Contains(text, "Status: 502") || strings.Contains(text, localErr.Error()) || strings.Contains(text, "upstream.example") || strings.Contains(text, "thoughtSignature") {
+							t.Fatal("forced error log should contain the status without upstream content or local errors")
+						}
+						return
+					}
 					if strings.Contains(text, "=== CPA ERROR") {
 						t.Fatalf("unexpected redundant CPA error section:\n%s", text)
 					}

@@ -29,12 +29,17 @@ const (
 	authenticatedRequestBodyCapturerContextKey string = "CPA_AUTHENTICATED_REQUEST_BODY_CAPTURER"
 )
 
+type errorSummaryLogger interface {
+	LogErrorSummary(route, requestID string, started time.Time, status int) error
+}
+
 // RequestLoggingMiddleware creates a Gin middleware that logs HTTP requests and responses.
 // It captures detailed information about the request and response, including headers and body,
 // and uses the provided RequestLogger to record this data. When full request logging is disabled,
-// large and unknown-size bodies are spooled to disk and retained only for error logs.
-func RequestLoggingMiddleware(logger logging.RequestLogger) gin.HandlerFunc {
+// the file logger records only a summary of failures, without spooling request data.
+func RequestLoggingMiddleware(requestLogger logging.RequestLogger) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		logger := requestLogger
 		if logger == nil {
 			c.Next()
 			return
@@ -55,17 +60,29 @@ func RequestLoggingMiddleware(logger logging.RequestLogger) gin.HandlerFunc {
 		hasMatchedRoute := c.FullPath() != ""
 		captureBody := hasMatchedRoute && shouldCaptureRequestBody(loggerEnabled, c.Request)
 
-		// Capture request metadata before authentication without reading the request body.
-		requestInfo, err := captureRequestInfo(c, false)
-		if err != nil {
-			c.Next()
-			return
+		// Fix the privacy policy at entry. Enabling logging during a request
+		// must never promote an in-flight summary to a full log or stream.
+		var summary errorSummaryLogger
+		if !loggerEnabled {
+			summary, _ = logger.(errorSummaryLogger)
 		}
-
-		// Create response writer wrapper
+		var requestInfo *RequestInfo
+		if summary != nil {
+			requestInfo = &RequestInfo{URL: c.FullPath(), RequestID: logging.GetGinRequestID(c), Timestamp: time.Now()}
+			c.Request = c.Request.WithContext(logging.WithDeferredAPIRequestCaptureDisabled(c.Request.Context()))
+			logger = nil
+		} else {
+			var err error
+			requestInfo, err = captureRequestInfo(c, false)
+			if err != nil {
+				c.Next()
+				return
+			}
+		}
 		wrapper := NewResponseWriterWrapper(c.Writer, logger, requestInfo)
 		wrapper.ginContext = c
-		if !loggerEnabled {
+		wrapper.summaryLogger = summary
+		if !loggerEnabled && summary == nil {
 			wrapper.logOnErrorOnly = true
 			deferredAPICapture := logging.NewDeferredAPICapture()
 			wrapper.deferredAPICapture = deferredAPICapture
@@ -75,6 +92,10 @@ func RequestLoggingMiddleware(logger logging.RequestLogger) gin.HandlerFunc {
 		c.Writer = wrapper
 		attachRequestLogSources(c, logger, loggerEnabled && hasMatchedRoute)
 		deferredCapture := attachDeferredRequestBodyCapture(c.Request, logger, requestInfo, false, false)
+		if summary != nil && deferredCapture != nil {
+			// Track consumption for connection reuse, without copying bytes.
+			deferredCapture.skipCapture = true
+		}
 		if captureBody {
 			c.Set(authenticatedRequestBodyCapturerContextKey, func() {
 				if deferredCapture != nil && deferredCapture.bytesRead == 0 {

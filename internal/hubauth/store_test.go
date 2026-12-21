@@ -367,6 +367,8 @@ func TestManagementWritesUseEncryptedHeadAndNeverCopiedFiles(t *testing.T) {
 		t.Helper()
 		r := httptest.NewRecorder()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		// Reach the shared-store check past the remote export refusal.
+		req.RemoteAddr = "127.0.0.1:12345"
 		req.Header.Set("Content-Type", "application/json")
 		router.ServeHTTP(r, req)
 		return r.Code
@@ -401,7 +403,7 @@ func TestManagementWritesUseEncryptedHeadAndNeverCopiedFiles(t *testing.T) {
 		t.Fatal("relogin lost controls")
 	}
 	if code := call("GET", "/download?name=fixture.json", ""); code != 409 {
-		t.Fatal("download returned stale disk")
+		t.Fatalf("local shared export returned %d, want 409", code)
 	}
 	disk, err := os.ReadFile(filepath.Join(dir, a.ID))
 	if err != nil || string(disk) != string(stale) {

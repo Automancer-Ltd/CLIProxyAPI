@@ -204,7 +204,7 @@ func TestDeferredRequestBodyCaptureDoesNotDrainUnreadBody(t *testing.T) {
 	}
 }
 
-func TestRequestLoggingMiddlewareCapturesLargeErrorRequestAndDeferredAPIRequest(t *testing.T) {
+func TestRequestLoggingMiddlewareKeepsLargeFailuresOffDisk(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	logsDir := t.TempDir()
@@ -215,7 +215,7 @@ func TestRequestLoggingMiddlewareCapturesLargeErrorRequestAndDeferredAPIRequest(
 
 	router := gin.New()
 	router.Use(RequestLoggingMiddleware(logger))
-	router.POST("/v1/responses", func(c *gin.Context) {
+	router.POST("/v1/responses/:id", func(c *gin.Context) {
 		body, errRead := io.ReadAll(c.Request.Body)
 		if errRead != nil {
 			c.Status(http.StatusInternalServerError)
@@ -225,18 +225,24 @@ func TestRequestLoggingMiddlewareCapturesLargeErrorRequestAndDeferredAPIRequest(
 			c.Status(http.StatusInternalServerError)
 			return
 		}
-		executorCtx := context.WithValue(context.Background(), "gin", c)
+		if entries, err := os.ReadDir(logsDir); err != nil || len(entries) != 0 {
+			t.Errorf("request spooled before handler returned: %v, %v", entries, err)
+		}
+		executorCtx := context.WithValue(c.Request.Context(), "gin", c)
 		helps.RecordAPIRequest(executorCtx, &config.Config{}, helps.UpstreamRequestLog{
 			URL:     "https://api.example.com/v1/responses",
 			Method:  http.MethodPost,
 			Headers: http.Header{"Content-Type": []string{"application/json"}},
 			Body:    upstreamBody,
 		})
+		// A configuration reload must not expose an in-flight request.
+		logger.SetEnabled(true)
+		c.Header("X-Reason", "private-response-header")
 		c.JSON(http.StatusBadRequest, gin.H{"error": "upstream rejected request"})
 	})
 
-	request := httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(payload))
-	request.Header.Set("Content-Type", "application/json")
+	request := httptest.NewRequest(http.MethodPost, "/v1/responses/private-path?note=private-query", bytes.NewReader(payload))
+	request.Header.Set("X-Note", "private-header")
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
 
@@ -261,14 +267,13 @@ func TestRequestLoggingMiddlewareCapturesLargeErrorRequestAndDeferredAPIRequest(
 	if errReadLog != nil {
 		t.Fatalf("read error log: %v", errReadLog)
 	}
-	if !bytes.Contains(content, payload) {
-		t.Fatal("error log does not contain the complete large request body")
+	if !bytes.Contains(content, []byte("Status: 400")) || !bytes.Contains(content, []byte("/v1/responses/:id")) {
+		t.Fatal("missing status or route in error summary")
 	}
-	if !bytes.Contains(content, []byte("=== API REQUEST 1 ===")) {
-		t.Fatal("error log does not contain the deferred API request section")
-	}
-	if !bytes.Contains(content, upstreamBody) {
-		t.Fatal("error log does not contain the deferred upstream request body")
+	for _, marker := range []string{"large-error-body", "private-", "upstream-model", "upstream rejected request"} {
+		if strings.Contains(filepath.Base(logPath), marker) || bytes.Contains(content, []byte(marker)) {
+			t.Errorf("error file retained %q", marker)
+		}
 	}
 }
 
@@ -592,6 +597,12 @@ func TestRequestLoggingMiddleware_ClientCancellationExclusion(t *testing.T) {
 			content, errReadFile := os.ReadFile(errorLogPath)
 			if errReadFile != nil {
 				t.Fatalf("read error log: %v", errReadFile)
+			}
+			if !requestLogEnabled {
+				if !bytes.Contains(content, []byte("Status: 400")) || bytes.Contains(content, []byte("blocked by Gemini")) || bytes.Contains(content, []byte("thinking")) {
+					t.Fatal("expected status only for streaming failure")
+				}
+				continue
 			}
 			if !bytes.Contains(content, []byte("=== API ERROR RESPONSE ===\nHTTP Status: 400")) {
 				t.Fatalf("requestLog=%v: missing API ERROR RESPONSE 400 in log:\n%s", requestLogEnabled, string(content))
@@ -1204,7 +1215,7 @@ func TestRequestLoggingMiddleware_Unrouted404DoesNotEvictErrorDumpRing(t *testin
 	})
 }
 
-func TestRequestLoggingMiddlewareErrorLogKeepsUpstreamResponseWhenRequestLogDisabled(t *testing.T) {
+func TestRequestLoggingMiddlewareErrorLogOmitsPayloadsWhenRequestLogDisabled(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	readSingleErrorLog := func(t *testing.T, logsDir string) string {
@@ -1229,7 +1240,7 @@ func TestRequestLoggingMiddlewareErrorLogKeepsUpstreamResponseWhenRequestLogDisa
 		return string(content)
 	}
 
-	t.Run("non-stream WriteErrorResponse keeps per-attempt upstream status masked headers body and error", func(t *testing.T) {
+	t.Run("non-stream retries keep only the final status", func(t *testing.T) {
 		logsDir := t.TempDir()
 		logger := logging.NewFileRequestLogger(false, logsDir, "", 10)
 		cfg := &config.Config{}
@@ -1283,50 +1294,17 @@ func TestRequestLoggingMiddlewareErrorLogKeepsUpstreamResponseWhenRequestLogDisa
 		}
 
 		logText := readSingleErrorLog(t, logsDir)
-		apiRequestIdx := strings.Index(logText, "=== API REQUEST 1 ===")
-		apiResponseIdx := strings.Index(logText, "=== API RESPONSE 1 ===")
-		downstreamResponseIdx := strings.Index(logText, "=== RESPONSE ===")
-		if apiRequestIdx == -1 || apiResponseIdx == -1 || downstreamResponseIdx == -1 {
-			t.Fatalf("missing expected log sections (req=%d, apiResp=%d, resp=%d):\n%s", apiRequestIdx, apiResponseIdx, downstreamResponseIdx, logText)
+		if !strings.Contains(logText, "Status: 408") {
+			t.Fatal("failure status missing")
 		}
-		if apiRequestIdx >= apiResponseIdx || apiResponseIdx >= downstreamResponseIdx {
-			t.Fatalf("unexpected section order (req=%d, apiResp=%d, resp=%d):\n%s", apiRequestIdx, apiResponseIdx, downstreamResponseIdx, logText)
-		}
-
-		apiResponseSection := logText[apiResponseIdx:downstreamResponseIdx]
-		downstreamSection := logText[downstreamResponseIdx:]
-		if strings.Contains(apiResponseSection, "Error: unexpected EOF") {
-			t.Fatalf("local read error polluted upstream response:\n%s", apiResponseSection)
-		}
-		for _, want := range []string{
-			"=== API RESPONSE 1 ===",
-			"Status: 502",
-			"Authorization: Bearer supe...oken",
-			"X-Request-Id: xai-req-1",
-			"event: response.created\ndata: {\"type\":\"response.created\",\"id\":\"resp_1\"}",
-			"=== API RESPONSE 2 ===",
-			"Status: 200",
-			"data: {\"type\":\"response.created\",\"id\":\"resp_2\"}",
-			"[API RESPONSE BODY TRUNCATED: captured first ",
-		} {
-			if !strings.Contains(apiResponseSection, want) {
-				t.Fatalf("API RESPONSE section missing %q:\n%s", want, apiResponseSection)
+		for _, marker := range []string{"=== API", "super-secret", "grok", "stream disconnected", "resp_2", "unexpected EOF"} {
+			if strings.Contains(logText, marker) {
+				t.Errorf("error file retained %q", marker)
 			}
-		}
-		for _, secret := range []string{"super-secret-response-token", "super-secret-cookie-value"} {
-			if strings.Contains(logText, secret) {
-				t.Fatalf("error log leaked sensitive header value %q:\n%s", secret, logText)
-			}
-		}
-		if strings.Contains(apiResponseSection, `"code":"request_timeout"`) {
-			t.Fatalf("API RESPONSE section should contain upstream attempts rather than proxy synthesized error JSON:\n%s", apiResponseSection)
-		}
-		if !strings.Contains(downstreamSection, "Status: 408") || !strings.Contains(downstreamSection, "xai stream error: stream disconnected before response.completed or response.incomplete") {
-			t.Fatalf("downstream RESPONSE section missing final proxy error:\n%s", downstreamSection)
 		}
 	})
 
-	t.Run("mid-stream SSE error keeps upstream response in error log", func(t *testing.T) {
+	t.Run("mid-stream SSE error records the failure status only", func(t *testing.T) {
 		logsDir := t.TempDir()
 		logger := logging.NewFileRequestLogger(false, logsDir, "", 10)
 		cfg := &config.Config{}
@@ -1364,20 +1342,17 @@ func TestRequestLoggingMiddlewareErrorLogKeepsUpstreamResponseWhenRequestLogDisa
 		router.ServeHTTP(resp, req)
 
 		logText := readSingleErrorLog(t, logsDir)
-		for _, want := range []string{
-			"=== API REQUEST 1 ===",
-			"=== API RESPONSE 1 ===",
-			"Status: 200",
-			"X-Request-Id: xai-stream-1",
-			`data: {"type":"response.failed","response":{"error":{"message":"upstream quota exceeded"}}}`,
-		} {
-			if !strings.Contains(logText, want) {
-				t.Fatalf("mid-stream error log missing %q:\n%s", want, logText)
+		if !strings.Contains(logText, "Status: 429") {
+			t.Fatal("failure status missing")
+		}
+		for _, marker := range []string{"=== API", "xai-stream", "upstream quota", "choices", "grok"} {
+			if strings.Contains(logText, marker) {
+				t.Errorf("error file retained %q", marker)
 			}
 		}
 	})
 
-	t.Run("rejected upstream websocket upgrade keeps handshake request and response in error log", func(t *testing.T) {
+	t.Run("rejected upstream websocket upgrade omits handshake details", func(t *testing.T) {
 		logsDir := t.TempDir()
 		logger := logging.NewFileRequestLogger(false, logsDir, "", 10)
 		cfg := &config.Config{}
@@ -1410,20 +1385,12 @@ func TestRequestLoggingMiddlewareErrorLogKeepsUpstreamResponseWhenRequestLogDisa
 		router.ServeHTTP(resp, req)
 
 		logText := readSingleErrorLog(t, logsDir)
-		for _, want := range []string{
-			"=== API REQUEST 1 ===",
-			"Upstream URL: https://chatgpt.com/backend-api/codex/responses",
-			"=== API RESPONSE 1 ===",
-			"Status: 403",
-			`{"error":{"message":"websocket handshake rejected"}}`,
-		} {
-			if !strings.Contains(logText, want) {
-				t.Fatalf("websocket rejection error log missing %q:\n%s", want, logText)
-			}
+		if !strings.Contains(logText, "Status: 403") {
+			t.Fatal("failure status missing")
 		}
-		for _, secret := range []string{"super-secret-ws-token", "super-secret-cf-cookie"} {
-			if strings.Contains(logText, secret) {
-				t.Fatalf("websocket rejection error log leaked secret %q:\n%s", secret, logText)
+		for _, marker := range []string{"=== API", "super-secret", "chatgpt.com", "handshake rejected", "gpt-5"} {
+			if strings.Contains(logText, marker) {
+				t.Errorf("error file retained %q", marker)
 			}
 		}
 	})
@@ -1575,15 +1542,11 @@ func TestRequestLoggingMiddlewareIsolatesDeferredResponseAcrossStreamCancelAndGi
 		}
 
 		logText := readSingleErrorLog(t, logsDir)
-		for _, want := range []string{
-			"https://api.example.com/turn2",
-			`{"error":"turn2-upstream-failure"}`,
-		} {
-			if !strings.Contains(logText, want) {
-				t.Fatalf("turn 2 error log missing %q:\n%s", want, logText)
-			}
+		if !strings.Contains(logText, "Status: 502") {
+			t.Fatal("turn 2 status missing")
 		}
 		for _, leaked := range []string{
+			"turn2-upstream-failure", "https://api.example.com/turn2",
 			"turn1-late-req",
 			"X-Turn1-Late",
 			"turn1-late-stream-chunk",
@@ -1642,8 +1605,8 @@ func TestRequestLoggingMiddlewareIsolatesDeferredResponseAcrossStreamCancelAndGi
 		<-producerDone
 
 		logText := readSingleErrorLog(t, logsDir)
-		if !strings.Contains(logText, "=== API RESPONSE 1 ===") {
-			t.Fatalf("concurrent error log missing API RESPONSE 1:\n%s", logText)
+		if !strings.Contains(logText, "Status: 502") || strings.Contains(logText, "chunk") {
+			t.Fatal("concurrent failure should keep the status and omit stream chunks")
 		}
 	})
 }
