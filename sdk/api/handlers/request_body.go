@@ -151,8 +151,17 @@ func decodeGzipRequestBody(raw []byte, maxBytes int64) ([]byte, error) {
 	return decoded, nil
 }
 
+// minZstdWindowBytes is the smallest window limit used for decoding: it covers every zstd level up to 19.
+const minZstdWindowBytes = 8 << 20
+
 func decodeZstdRequestBody(raw []byte, maxBytes int64) ([]byte, error) {
-	decoder, err := zstd.NewReader(bytes.NewReader(raw))
+	var options []zstd.DOption
+	if maxBytes > 0 && maxBytes < zstd.MaxWindowSize {
+		// The decoder allocates the window a frame declares before it yields a byte. A one-shot
+		// frame declares its whole content as the window, so a window past maxBytes is too large.
+		options = append(options, zstd.WithDecoderMaxWindow(uint64(max(maxBytes, minZstdWindowBytes))))
+	}
+	decoder, err := zstd.NewReader(bytes.NewReader(raw), options...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create zstd request decoder: %w", err)
 	}
@@ -163,6 +172,9 @@ func decodeZstdRequestBody(raw []byte, maxBytes int64) ([]byte, error) {
 		reader = io.LimitReader(decoder, maxBytes+1)
 	}
 	decoded, err := io.ReadAll(reader)
+	if len(options) > 0 && (errors.Is(err, zstd.ErrWindowSizeExceeded) || errors.Is(err, zstd.ErrDecoderSizeExceeded)) {
+		return nil, &http.MaxBytesError{Limit: maxBytes}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to decode zstd request body: %w", err)
 	}

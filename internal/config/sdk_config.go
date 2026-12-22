@@ -16,10 +16,17 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// DefaultMaxRequestBodyBytes is the request body limit when none is configured. It is four
+// times Anthropic's own 32 MB request limit; without one, a body of a few dozen bytes can
+// decompress to gigabytes and exhaust the server's memory.
+const DefaultMaxRequestBodyBytes int64 = 128 << 20
+
 // SDKConfig represents the application's configuration, loaded from a YAML file.
 type SDKConfig struct {
-	// MaxRequestBodyBytes limits the size (in bytes) of incoming HTTP request bodies.
-	// Values <= 0 disable the limit (default).
+	// MaxRequestBodyBytes limits the size (in bytes) of incoming HTTP request bodies,
+	// both as sent and after Content-Encoding decoding, and of Responses WebSocket messages.
+	// 0 (default) applies DefaultMaxRequestBodyBytes; a negative value disables the limit.
+	// Read the effective value via EffectiveMaxRequestBodyBytes.
 	MaxRequestBodyBytes int64 `yaml:"max-request-body-bytes" json:"max-request-body-bytes"`
 
 	// ResponseCompression controls negotiated compression of downstream HTTP responses.
@@ -383,4 +390,16 @@ type StreamingConfig struct {
 	// SendKeepAliveBeforeFT controls whether SSE heartbeats are sent before the first token arrives
 	// when KeepAliveSeconds > 0. Default is false.
 	SendKeepAliveBeforeFT bool `yaml:"send-keepalive-before-ft,omitempty" json:"send-keepalive-before-ft,omitempty"`
+}
+
+// EffectiveMaxRequestBodyBytes returns the request body limit to enforce, or 0 for no limit.
+func (c *SDKConfig) EffectiveMaxRequestBodyBytes() int64 {
+	switch {
+	case c == nil || c.MaxRequestBodyBytes == 0:
+		return DefaultMaxRequestBodyBytes
+	case c.MaxRequestBodyBytes < 0:
+		return 0
+	default:
+		return c.MaxRequestBodyBytes
+	}
 }

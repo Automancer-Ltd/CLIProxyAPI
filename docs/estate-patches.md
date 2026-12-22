@@ -56,6 +56,10 @@ covers, move what upstream relocated, and update this list in the same pull requ
 - **Native-file failover**: config watching and the standby's credential mirror (#61, automancer-ops
   `docs/hub-failover.md`).
 
+- **Request size limits** (t43303; [estate-hub.md](estate-hub.md), "Request size limits"): `max-request-body-bytes: 0`
+  means 128 MiB here, not upstream's "no limit" (`EffectiveMaxRequestBodyBytes`); the zstd request decoder's window is
+  bounded by it (`decodeZstdRequestBody`), Responses WebSocket messages are limited after decompression
+  (`readLimitedWebsocketMessage`), and the two keyless OAuth callback routes take at most 64 KiB (`oauthCallbackBodyLimit`).
 - **Private failure summaries** (t42378). When request logging is off, the middleware counts body bytes
   for connection reuse without copying them. The file logger retains only route, ID, timing and status.
   Model access logs omit query strings. Keep the opt-in detailed logging path separate during upstream syncs.

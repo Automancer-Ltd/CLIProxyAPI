@@ -66,14 +66,23 @@ const (
 )
 
 func (s *Server) maxRequestBodyBytes() int64 {
-	if s == nil {
-		return 0
-	}
 	cfg := s.getConfig()
-	if cfg == nil || cfg.MaxRequestBodyBytes <= 0 {
-		return 0
+	if cfg == nil {
+		return config.DefaultMaxRequestBodyBytes
 	}
-	return cfg.MaxRequestBodyBytes
+	return cfg.EffectiveMaxRequestBodyBytes()
+}
+
+// maxOAuthCallbackBodyBytes bounds the OAuth callback bodies, which are read without a key.
+// They hold a provider name, a state, a code and a redirect URL.
+const maxOAuthCallbackBodyBytes = 64 << 10
+
+// oauthCallbackBodyLimit applies maxOAuthCallbackBodyBytes whatever the configured limit is.
+func oauthCallbackBodyLimit(c *gin.Context) {
+	if c.Request.Body != nil && c.Request.Body != http.NoBody {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxOAuthCallbackBodyBytes)
+	}
+	c.Next()
 }
 
 type requestBodyTracker struct {

@@ -638,7 +638,7 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 	// Advanced on every upstream loss: input read under an older epoch predates the loss.
 	var inputEpoch atomic.Uint64
 	var clientDisconnected atomic.Bool
-	input, inputDone := readResponsesWebsocketInput(socketCtx, cancelSocket, conn, func(payload []byte) error {
+	input, inputDone := readResponsesWebsocketInput(socketCtx, cancelSocket, conn, c.GetInt64(handlers.MaxRequestBodyBytesContextKey), func(payload []byte) error {
 		return h.forwardResponsesWebsocketInterrupt(socketCtx, passthroughSessionID, payload)
 	}, localInterrupt, writer, wsTimelineLog, &inputEpoch, &clientDisconnected)
 	var duplexInput <-chan cliproxyexecutor.WebsocketInput
