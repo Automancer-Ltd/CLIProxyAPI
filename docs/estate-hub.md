@@ -659,6 +659,25 @@ A stopped process can leave a detailed request spool behind. The following prote
   created 0700, spools and request and error logs 0600 (upstream used 0755 and 0644). Files written before
   this change keep their mode until they rotate out.
 
+## Request size limits
+
+One hub serves the whole estate, so one request must not be able to exhaust its memory. Until 22 Dec 2026 (t43303)
+nothing bounded a request body: on a test hub a single 1 GB `POST` to an OAuth callback, with no key, killed a hub
+capped at 3 GB, and a 67-byte body (zstd inside zstd) sent with a client key took it from 82 MB to 2.7 GB.
+
+- **128 MiB per request.** `server.max-request-body-bytes: 0` (the live setting, and the default) now means the
+  built-in `DefaultMaxRequestBodyBytes`, four times Anthropic's own 32 MB limit. It counts the body as sent and again after
+  zstd or gzip decoding, and each Responses WebSocket message after decompression. A larger request answers 413; a
+  larger WebSocket message closes with code 1009. Set a positive number to change the limit, or a negative one to
+  remove it. The setting hot-reloads.
+- **64 KiB for the OAuth callbacks** (`POST /v0/management/oauth-callback`, `POST /v8/management/oauth/callback`),
+  the only routes that read a body without a key. The setting above cannot raise this.
+
+The limit is per request, not in total: refusing one oversized compressed body still costs about 270 MB for a moment,
+so many at once from a client that holds a key can still use a lot of memory.
+
+`go test ./internal/api -run 'DefaultBodyLimit|OAuthCallbackBodies|MaxRequestBody'` covers these rules.
+
 ## Stored tokens stay on the hub
 
 The management key can do almost anything to the hub, but since 19 Dec 2026 (t40908) it cannot take a stored login

@@ -806,6 +806,7 @@ func TestReadResponsesWebsocketInputServerCloseDoesNotMarkClientDisconnected(t *
 		socketCtx,
 		cancelSocket,
 		serverConn,
+		0,
 		func([]byte) error { return nil },
 		newResponsesLocalInterrupt(),
 		writer,

@@ -6,6 +6,8 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
+	"math"
 	"net/http"
 	"strings"
 	"sync"
@@ -18,6 +20,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/interfaces"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
+	log "github.com/sirupsen/logrus"
 )
 
 // responsesLocalInterrupt cancels an in-flight HTTP turn. A websocket upstream
@@ -147,18 +150,45 @@ func (s *responsesLocalInterrupt) takeClaimed() []byte {
 	}
 }
 
+// errResponsesWebsocketMessageTooBig closes the client socket with code 1009. It is compared by
+// identity, so a client's own 1009 close is not mistaken for it.
+var errResponsesWebsocketMessageTooBig = &websocket.CloseError{Code: websocket.CloseMessageTooBig, Text: "message exceeds the request size limit"}
+
+// readLimitedWebsocketMessage reads one message of at most maxBytes (0 or less: any size) and
+// refuses a larger one with errResponsesWebsocketMessageTooBig. It counts bytes after permessage-deflate, which
+// websocket.Conn.SetReadLimit does not.
+func readLimitedWebsocketMessage(conn *websocket.Conn, maxBytes int64) (int, []byte, error) {
+	kind, reader, errNext := conn.NextReader()
+	if errNext != nil {
+		return kind, nil, errNext
+	}
+	if maxBytes > 0 && maxBytes < math.MaxInt64 {
+		reader = io.LimitReader(reader, maxBytes+1)
+	}
+	payload, errRead := io.ReadAll(reader)
+	if maxBytes > 0 && int64(len(payload)) > maxBytes {
+		return kind, nil, errResponsesWebsocketMessageTooBig
+	}
+	return kind, payload, errRead
+}
+
 // readResponsesWebsocketInput is the only downstream reader. Interrupts are
 // handled immediately so they are not queued behind an active response.
 // The bounded queue backpressures clients instead of retaining unlimited input.
-func readResponsesWebsocketInput(ctx context.Context, cancel context.CancelCauseFunc, conn *websocket.Conn, interrupt func([]byte) error, local *responsesLocalInterrupt, writer *responsesWebsocketWriter, timeline websocketTimelineAppender, epoch *atomic.Uint64, clientDisconnected *atomic.Bool) (<-chan cliproxyexecutor.WebsocketInput, <-chan struct{}) {
+func readResponsesWebsocketInput(ctx context.Context, cancel context.CancelCauseFunc, conn *websocket.Conn, maxMessageBytes int64, interrupt func([]byte) error, local *responsesLocalInterrupt, writer *responsesWebsocketWriter, timeline websocketTimelineAppender, epoch *atomic.Uint64, clientDisconnected *atomic.Bool) (<-chan cliproxyexecutor.WebsocketInput, <-chan struct{}) {
 	input := make(chan cliproxyexecutor.WebsocketInput, 16)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		defer close(input)
 		for {
-			kind, payload, errRead := conn.ReadMessage()
+			kind, payload, errRead := readLimitedWebsocketMessage(conn, maxMessageBytes)
 			if errRead != nil {
+				if errors.Is(errRead, errResponsesWebsocketMessageTooBig) {
+					if _, errClose := writer.closeForUpstreamError(errRead); errClose != nil {
+						log.Debugf("responses websocket: failed to send message-too-big close: %v", errClose)
+					}
+				}
 				if clientDisconnected != nil && ctx.Err() == nil && (writer == nil || !writer.closing.Load()) {
 					clientDisconnected.Store(true)
 				}

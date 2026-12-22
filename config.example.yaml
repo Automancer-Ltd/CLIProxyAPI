@@ -34,9 +34,12 @@ server:
   # Server port
   port: 8317
 
-  # Maximum allowed size (in bytes) for incoming HTTP request bodies.
-  # Requests exceeding this limit are rejected with HTTP 413 Payload Too Large.
-  # Default is 0 (disabled / no limit).
+  # Maximum allowed size (in bytes) for incoming HTTP request bodies, as sent and after
+  # zstd/gzip decoding, and for Responses WebSocket messages.
+  # Requests exceeding this limit are rejected with HTTP 413 Payload Too Large
+  # (WebSocket: close code 1009).
+  # Default is 0, which applies the built-in limit of 134217728 (128 MiB).
+  # A negative value disables the limit.
   max-request-body-bytes: 0
 
   # Negotiated compression of downstream HTTP responses (including SSE streams).
