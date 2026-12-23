@@ -1,0 +1,11 @@
+{
+  "kind": "operator",
+  "owner": "estate hub release (automancer-ops hub-journal-release; docs/estate-hub.md)",
+  "url": "https://hub-svc.automancer.uk/revision",
+  "json_path": ".commit",
+  "grace_hours": 72,
+  "auth": {
+    "cf_access_client_id_key": "AUT_EXECUTOR_ESTATE_CLIENT_ID",
+    "cf_access_client_secret_key": "AUT_EXECUTOR_ESTATE_CLIENT_SECRET"
+  }
+}
