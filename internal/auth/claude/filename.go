@@ -32,10 +32,13 @@ func CredentialFileName(email, organizationUUID, accountUUID string) string {
 	return fmt.Sprintf("claude-%s-%s.json", identityHash, email)
 }
 
-// FindMatchingLegacyCredential locates a prior filename for the same Claude
-// identity as target. In addition to the email-only legacy name, an
-// account-hashed name can precede an organization-hashed target when an earlier
-// login did not return organization identity.
+// FindMatchingLegacyCredential locates a prior credential for the same Claude
+// login as target. Matching is by the stored email, organization_uuid and
+// account_uuid, so a login saved under any file name (email-only, account-hashed,
+// or a bare UUID such as <uuid>.json) is found. A file whose stored organization
+// differs is never matched, which keeps organizations with the same email apart.
+// Without a stored organization, a candidate matches only when its name carries
+// the same account identity.
 func FindMatchingLegacyCredential(ctx context.Context, store coreauth.Store, target *coreauth.Auth) (*coreauth.Auth, error) {
 	if store == nil || !isHashedCredentialTarget(target) {
 		return nil, nil
@@ -58,32 +61,48 @@ func FindMatchingLegacyCredential(ctx context.Context, store coreauth.Store, tar
 		accountFileName = CredentialFileName(targetEmail, "", targetAccount)
 	}
 
+	targetFileName := credentialBaseName(target)
+
 	for _, candidate := range records {
 		if candidate == nil || !strings.EqualFold(strings.TrimSpace(candidate.Provider), "claude") {
 			continue
 		}
-		candidateFileName := strings.TrimSpace(candidate.FileName)
-		if candidateFileName == "" {
-			candidateFileName = strings.TrimSpace(candidate.ID)
+		candidateBaseName := credentialBaseName(candidate)
+		// Never merge a file into itself: the migration deletes the candidate after
+		// the canonical save, so the target's own file must not be a candidate.
+		if strings.EqualFold(candidateBaseName, targetFileName) {
+			continue
 		}
-		candidateBaseName := filepath.Base(candidateFileName)
+
+		candidateEmail := metadataString(candidate.Metadata, "email")
 		isEmailLegacy := strings.EqualFold(candidateBaseName, legacyFileName)
 		isAccountPredecessor := accountFileName != "" && strings.EqualFold(candidateBaseName, accountFileName)
-		if !isEmailLegacy && !isAccountPredecessor {
+		switch {
+		case candidateEmail != "":
+			if !strings.EqualFold(candidateEmail, targetEmail) {
+				continue
+			}
+		case !isEmailLegacy && !isAccountPredecessor:
+			// Without a stored email, only a name that carries the email can identify the login.
 			continue
 		}
 
 		candidateOrganization := metadataString(candidate.Metadata, "organization_uuid")
 		candidateAccount := metadataString(candidate.Metadata, "account_uuid")
+		// A file named after the account UUID (for example <uuid>.json) carries that identity in its name.
+		nameIsAccount := targetAccount != "" && strings.EqualFold(credentialStem(candidateBaseName), targetAccount)
 		switch {
 		case targetOrganization != "":
-			if candidateOrganization != "" && strings.EqualFold(candidateOrganization, targetOrganization) {
+			if candidateOrganization != "" {
+				if strings.EqualFold(candidateOrganization, targetOrganization) {
+					return candidate, nil
+				}
+				continue
+			}
+			if candidateAccount != "" && strings.EqualFold(candidateAccount, targetAccount) && (isAccountPredecessor || nameIsAccount) {
 				return candidate, nil
 			}
-			if candidateOrganization == "" && isAccountPredecessor && candidateAccount != "" && strings.EqualFold(candidateAccount, targetAccount) {
-				return candidate, nil
-			}
-		case isEmailLegacy && candidateOrganization == "" && targetAccount != "":
+		case candidateOrganization == "" && targetAccount != "" && (isEmailLegacy || nameIsAccount):
 			if candidateAccount != "" && strings.EqualFold(candidateAccount, targetAccount) {
 				return candidate, nil
 			}
@@ -91,6 +110,23 @@ func FindMatchingLegacyCredential(ctx context.Context, store coreauth.Store, tar
 	}
 
 	return nil, nil
+}
+
+// credentialBaseName returns the base file name of an auth record, using its ID when no file name is set.
+func credentialBaseName(auth *coreauth.Auth) string {
+	name := strings.TrimSpace(auth.FileName)
+	if name == "" {
+		name = strings.TrimSpace(auth.ID)
+	}
+	return filepath.Base(name)
+}
+
+// credentialStem returns a base file name without its .json extension.
+func credentialStem(baseName string) string {
+	if ext := filepath.Ext(baseName); strings.EqualFold(ext, ".json") {
+		return strings.TrimSuffix(baseName, ext)
+	}
+	return baseName
 }
 
 func isHashedCredentialTarget(target *coreauth.Auth) bool {

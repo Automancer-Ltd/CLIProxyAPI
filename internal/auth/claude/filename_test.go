@@ -148,6 +148,67 @@ func TestFindMatchingLegacyCredential(t *testing.T) {
 			},
 			candidateFileName: CredentialFileName(email, "", "shared-account"),
 		},
+		{
+			name: "bare UUID file name with the same organization",
+			targetMetadata: map[string]any{
+				"email": email, "organization_uuid": "organization-a", "account_uuid": "account-a",
+			},
+			legacyMetadata: map[string]any{
+				"email": email, "organization_uuid": "organization-a", "account_uuid": "account-a",
+			},
+			candidateFileName: "8c3a6f0e-2d1b-4c7a-9e5f-1a2b3c4d5e6f.json",
+			wantMatch:         true,
+		},
+		{
+			name: "bare UUID file name from another organization with the same email",
+			targetMetadata: map[string]any{
+				"email": email, "organization_uuid": "organization-b", "account_uuid": "account-a",
+			},
+			legacyMetadata: map[string]any{
+				"email": email, "organization_uuid": "organization-a", "account_uuid": "account-a",
+			},
+			candidateFileName: "8c3a6f0e-2d1b-4c7a-9e5f-1a2b3c4d5e6f.json",
+		},
+		{
+			name: "bare UUID file name of another email with the same organization",
+			targetMetadata: map[string]any{
+				"email": email, "organization_uuid": "organization-a", "account_uuid": "account-a",
+			},
+			legacyMetadata: map[string]any{
+				"email": "other@example.com", "organization_uuid": "organization-a", "account_uuid": "account-a",
+			},
+			candidateFileName: "8c3a6f0e-2d1b-4c7a-9e5f-1a2b3c4d5e6f.json",
+		},
+		{
+			name: "bare UUID file named after the account without organization",
+			targetMetadata: map[string]any{
+				"email": email, "organization_uuid": "organization-a", "account_uuid": "account-a",
+			},
+			legacyMetadata: map[string]any{
+				"email": email, "account_uuid": "account-a",
+			},
+			candidateFileName: "account-a.json",
+			wantMatch:         true,
+		},
+		{
+			name: "legacy email name whose stored email differs",
+			targetMetadata: map[string]any{
+				"email": email, "organization_uuid": "organization-a", "account_uuid": "account-a",
+			},
+			legacyMetadata: map[string]any{
+				"email": "other@example.com", "organization_uuid": "organization-a", "account_uuid": "account-a",
+			},
+		},
+		{
+			name: "target file is never its own predecessor",
+			targetMetadata: map[string]any{
+				"email": email, "organization_uuid": "organization-a", "account_uuid": "account-a",
+			},
+			legacyMetadata: map[string]any{
+				"email": email, "organization_uuid": "organization-a", "account_uuid": "account-a",
+			},
+			candidateFileName: CredentialFileName(email, "organization-a", "account-a"),
+		},
 	}
 
 	for _, tt := range tests {
