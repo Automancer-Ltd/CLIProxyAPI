@@ -9,10 +9,9 @@ model. History of the old copy: 9 Nov (Muse Ember 1.0), 8 Dec (Muse Ember 1.1, t
 Astra, t35178), 15 Dec (refreshed to upstream, then retired).
 
 `devin_models.json` is the Devin catalog the estate hubs load (`models.devin-catalog` points at this file's raw
-GitHub URL). It is upstream's live Devin catalog (`router-for-me/models` main, `devin_models.json`) plus Devin
-models upstream has not listed yet. A hub left on `devin-catalog: ""` refreshes from upstream every 3 hours and
-drops anything only the embedded copy carries, so an estate addition must live here. When upstream lists the
-model, set `models.devin-catalog` back to `""` and delete this file.
+GitHub URL). It tracks `router-for-me/models` main, `devin_models.json`, with estate limits and paid variants
+excluded. Keep this source selected: an empty `devin-catalog` would restore paid variants on refresh.
+Gemini Helium uses the upstream `gemini-helium` id, not an alias to Hydrogen.
 
 - 24 Nov 2026 (t17486): added `swe-2-1` (Cognition released SWE-2.1 that day; Waseem: it replaces SWE-2 and is
   the first choice in its tier while free). Context 262,144 and output 65,536, efforts low/medium/high/xhigh/max,
