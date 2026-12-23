@@ -50,6 +50,16 @@ type ClaudeTokenStorage struct {
 	// DeviceIDs contains the single device identity assigned to this credential.
 	DeviceIDs []string `json:"claude_device_ids,omitempty"`
 
+	// RefreshTokenExpiresIn is the refresh-grant lifetime in seconds reported
+	// by Anthropic, when present.
+	RefreshTokenExpiresIn int `json:"refresh_token_expires_in,omitempty"`
+
+	// LoginGrantedAt is when the login was granted (RFC3339). Refreshes keep it.
+	LoginGrantedAt string `json:"login_granted_at,omitempty"`
+
+	// LoginExpiresAt is when the refresh grant stops working (RFC3339).
+	LoginExpiresAt string `json:"login_expires_at,omitempty"`
+
 	// Type indicates the authentication provider type, always "claude" for this storage.
 	Type string `json:"type"`
 

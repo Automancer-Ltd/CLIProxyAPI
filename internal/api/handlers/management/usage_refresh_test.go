@@ -667,3 +667,111 @@ func TestStencilUsage(t *testing.T) {
 		t.Fatalf("result = %q %+v", result.plan, result.windows)
 	}
 }
+
+// The usage listing must show when a Claude seat was signed in and when its
+// grant runs out, even for seats signed in before grant dates were recorded.
+func TestClaudeLoginDatesFallBackToCreation(t *testing.T) {
+	signedIn := time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC)
+	auth := &coreauth.Auth{ID: "claude-seat.json", Provider: "claude", CreatedAt: signedIn,
+		Metadata: map[string]any{"email": "seat@example.com"}}
+	granted, expires, ok := claudeLoginDates(auth)
+	if !ok || !granted.Equal(signedIn) || !expires.Equal(signedIn.Add(28*24*time.Hour)) {
+		t.Fatalf("login dates = (%v, %v, %v), want sign-in and +28 days", granted, expires, ok)
+	}
+	h := &Handler{}
+	entry := h.usageEntry(auth)
+	if entry["login_granted_at"] == nil || entry["login_expires_at"] == nil {
+		t.Fatalf("usage entry has no login dates: %#v", entry)
+	}
+	// A recorded grant with an upstream refresh lifetime wins over the fallback.
+	auth.Metadata["login_granted_at"] = signedIn.Format(time.RFC3339)
+	auth.Metadata["login_expires_at"] = signedIn.Add(27 * 24 * time.Hour).Format(time.RFC3339)
+	auth.Metadata["refresh_token_expires_in"] = float64(27 * 24 * 3600)
+	granted, expires, ok = claudeLoginDates(auth)
+	if !ok || !granted.Equal(signedIn) || !expires.Equal(signedIn.Add(27*24*time.Hour)) {
+		t.Fatalf("recorded login dates = (%v, %v, %v), want the recorded grant", granted, expires, ok)
+	}
+	if _, _, ok := claudeLoginDates(&coreauth.Auth{ID: "codex-a.json", Provider: "codex", CreatedAt: signedIn}); ok {
+		t.Fatal("login dates reported for a non-Claude credential")
+	}
+}
+
+// One combined warning names every seat due within three days, and only those.
+func TestClaudeLoginExpiryWarningNamesAllDueSeats(t *testing.T) {
+	granted := time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC)
+	seat := func(id string, expires time.Time) *coreauth.Auth {
+		return &coreauth.Auth{ID: id, Provider: "claude", Label: id,
+			Metadata: map[string]any{
+				"login_granted_at": granted.Format(time.RFC3339),
+				"login_expires_at": expires.Format(time.RFC3339),
+			}}
+	}
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	warning := claudeLoginExpiryWarning([]*coreauth.Auth{
+		seat("claude-a.json", now.Add(2*24*time.Hour)),
+		seat("claude-b.json", now.Add(1*24*time.Hour)),
+		seat("claude-c.json", now.Add(5*24*time.Hour)),
+		seat("claude-d.json", now.Add(-time.Hour)),
+	}, now)
+	if !strings.Contains(warning, "claude-a.json") || !strings.Contains(warning, "claude-b.json") {
+		t.Fatalf("warning = %q, want both due seats named", warning)
+	}
+	if strings.Contains(warning, "claude-c.json") || strings.Contains(warning, "claude-d.json") {
+		t.Fatalf("warning = %q, want only seats due within 3 days", warning)
+	}
+	if claudeLoginExpiryWarning([]*coreauth.Auth{seat("claude-c.json", now.Add(5*24*time.Hour))}, now) != "" {
+		t.Fatal("warning raised for a seat not due within 3 days")
+	}
+}
+
+// A Claude refresh refused with invalid_grant marks the seat as needing
+// sign-in at once, while its still-valid access token keeps serving.
+func TestUsageRefreshClaudeRejectedRefreshRequiresSignInButServes(t *testing.T) {
+	t.Setenv("MANAGEMENT_PASSWORD", "")
+	original := usageFetchers["claude"]
+	t.Cleanup(func() { usageFetchers["claude"] = original })
+	usageFetchers["claude"] = func(_ context.Context, _ *http.Client, _ *coreauth.Auth, token string) (usageResult, error) {
+		if token != "stale-access" {
+			t.Errorf("usage read used token %q, want the stored access token", token)
+		}
+		return usageResult{}, usageHTTPError{status: http.StatusUnauthorized}
+	}
+	cfg := &config.Config{AuthDir: t.TempDir()}
+	cfg.Routing.UsageRefresh.Interval = "10m"
+	manager := coreauth.NewManager(nil, nil, nil)
+	executor := &usageRefreshExecutor{refreshRecordExecutor: refreshRecordExecutor{provider: "claude"},
+		refreshErr: errors.New(`token refresh failed with status 400: {"error":"invalid_grant","error_description":"Refresh token expired"}`)}
+	manager.RegisterExecutor(executor)
+	if _, errRegister := manager.Register(context.Background(), &coreauth.Auth{
+		ID: "claude-simba.json", Provider: "claude", Status: coreauth.StatusActive,
+		FileName: "claude-simba.json", Attributes: map[string]string{"path": "claude-simba.json"},
+		Metadata: map[string]any{
+			"access_token": "stale-access", "refresh_token": "refresh",
+			"expired": time.Now().Add(24 * time.Hour).Format(time.RFC3339),
+		},
+	}); errRegister != nil {
+		t.Fatalf("register: %v", errRegister)
+	}
+	h := NewHandlerWithoutConfigFilePath(cfg, manager)
+	h.refreshUsage(context.Background(), time.Now())
+	if got := executor.refreshCnt.Load(); got != 1 {
+		t.Fatalf("refreshes = %d, want 1", got)
+	}
+	auth, _ := manager.GetByID("claude-simba.json")
+	if !auth.RequiresSignIn {
+		t.Fatalf("RequiresSignIn = false, want the rejected refresh to mark the seat at once")
+	}
+	if auth.Status != coreauth.StatusActive || auth.Unavailable {
+		t.Fatalf("status = %q unavailable = %v, want the valid access token to keep serving", auth.Status, auth.Unavailable)
+	}
+	if auth.Metadata["access_token"] != "stale-access" {
+		t.Fatalf("access token = %v, want the stored token kept", auth.Metadata["access_token"])
+	}
+	if !h.usage.get("claude-simba.json").PollStopped {
+		t.Fatal("polls not stopped after the rejected refresh")
+	}
+	entry := h.buildAuthFileEntry(auth, authFileQuotaContext{v8: true})
+	if entry == nil || entry["requires_sign_in"] != true {
+		t.Fatalf("credential entry requires_sign_in = %v, want true", entry["requires_sign_in"])
+	}
+}

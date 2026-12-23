@@ -128,6 +128,74 @@ func TestExchangeCodeForTokensPersistsUpstreamAccountAndDevicePool(t *testing.T)
 	}
 }
 
+// A fresh login records the grant date from refresh_token_expires_in, and
+// the storage carries it; refreshes must not move it.
+func TestExchangeRecordsLoginGrantDates(t *testing.T) {
+	auth := &ClaudeAuth{
+		httpClient: &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				switch req.URL.String() {
+				case TokenURL:
+					return jsonResponse(req, `{
+						"access_token":"access",
+						"refresh_token":"refresh",
+						"token_type":"Bearer",
+						"expires_in":3600,
+						"refresh_token_expires_in":2419200,
+						"account":{"uuid":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","email_address":"user@example.com"},
+						"organization":{"uuid":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"Example Org"}
+					}`), nil
+				case ProfileURL:
+					return jsonResponse(req, `{
+						"account":{"uuid":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","email":"user@example.com"},
+						"organization":{"uuid":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"Example Org"}
+					}`), nil
+				case RolesURL:
+					return jsonResponse(req, `{"roles":[]}`), nil
+				default:
+					t.Fatalf("unexpected OAuth request URL %s", req.URL)
+					return nil, nil
+				}
+			}),
+		},
+	}
+	before := time.Now()
+	bundle, errExchange := auth.ExchangeCodeForTokens(context.Background(), "code", "state", &PKCECodes{CodeVerifier: "verifier"})
+	if errExchange != nil {
+		t.Fatalf("ExchangeCodeForTokens() error = %v", errExchange)
+	}
+	if bundle.TokenData.LoginGrantedAt == "" {
+		t.Fatal("login_granted_at not recorded on a fresh login")
+	}
+	granted, errParse := time.Parse(time.RFC3339, bundle.TokenData.LoginGrantedAt)
+	if errParse != nil {
+		t.Fatalf("login_granted_at = %q: %v", bundle.TokenData.LoginGrantedAt, errParse)
+	}
+	if granted.Before(before.Add(-time.Minute)) || granted.After(time.Now().Add(time.Minute)) {
+		t.Fatalf("login_granted_at = %v, want the sign-in time", granted)
+	}
+	expires, errParse := time.Parse(time.RFC3339, bundle.TokenData.LoginExpiresAt)
+	if errParse != nil {
+		t.Fatalf("login_expires_at = %q: %v", bundle.TokenData.LoginExpiresAt, errParse)
+	}
+	if want := granted.Add(28 * 24 * time.Hour); !expires.Equal(want) {
+		t.Fatalf("login_expires_at = %v, want granted + 28 days (%v)", expires, want)
+	}
+	storage := auth.CreateTokenStorage(bundle)
+	if storage.LoginGrantedAt != bundle.TokenData.LoginGrantedAt || storage.LoginExpiresAt != bundle.TokenData.LoginExpiresAt || storage.RefreshTokenExpiresIn != 2419200 {
+		t.Fatalf("storage grant dates = %#v, want the bundle's", storage)
+	}
+	// A refresh keeps the original grant dates.
+	auth.UpdateTokenStorage(storage, &ClaudeTokenData{
+		AccessToken: "new-access", RefreshToken: "new-refresh",
+		Expire:                time.Now().Add(time.Hour).Format(time.RFC3339),
+		RefreshTokenExpiresIn: 2419200,
+	})
+	if storage.LoginGrantedAt != bundle.TokenData.LoginGrantedAt || storage.LoginExpiresAt != bundle.TokenData.LoginExpiresAt {
+		t.Fatalf("refresh moved grant dates to %q/%q", storage.LoginGrantedAt, storage.LoginExpiresAt)
+	}
+}
+
 func TestExchangeCodeForTokensUsesNative220ControlPlaneShape(t *testing.T) {
 	var order []string
 	headers := make(map[string]http.Header)

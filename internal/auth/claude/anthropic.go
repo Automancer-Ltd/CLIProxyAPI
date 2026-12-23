@@ -33,6 +33,16 @@ type ClaudeTokenData struct {
 	ProfileResolved bool `json:"-"`
 	// Expire is the timestamp of the token expiry.
 	Expire string `json:"expired"`
+	// RefreshTokenExpiresIn is the lifetime in seconds Anthropic reports for
+	// the refresh grant, when it returns refresh_token_expires_in. Refreshing
+	// does not extend the grant, so it is used only to date the original login.
+	RefreshTokenExpiresIn int `json:"refresh_token_expires_in,omitempty"`
+	// LoginGrantedAt is when the login was granted (RFC3339). Set only on a
+	// fresh login; refreshes preserve it.
+	LoginGrantedAt string `json:"login_granted_at,omitempty"`
+	// LoginExpiresAt is when the refresh grant stops working (RFC3339), derived
+	// from LoginGrantedAt and the refresh lifetime. Refreshes preserve it.
+	LoginExpiresAt string `json:"login_expires_at,omitempty"`
 }
 
 // ClaudeAuthBundle aggregates authentication data after OAuth flow completion

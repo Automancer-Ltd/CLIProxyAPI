@@ -225,9 +225,100 @@ func (h *Handler) refreshUsage(ctx context.Context, now time.Time) {
 		}
 		h.usage.set(auth.ID, record)
 	}
+	h.warnClaudeLoginExpiries(now)
 	if changed {
 		h.saveUsageSnapshot()
 	}
+}
+
+// claudeLoginDates returns when a Claude login was granted and when its
+// refresh grant stops working. Refreshing does not extend the grant, so the
+// expiry is fixed at sign-in (28 days by default, or the lifetime Anthropic
+// reported in refresh_token_expires_in). Older credentials carry no grant
+// dates, so the record's creation time stands in for the sign-in.
+func claudeLoginDates(auth *coreauth.Auth) (granted, expires time.Time, ok bool) {
+	if auth == nil || !strings.EqualFold(strings.TrimSpace(auth.Provider), "claude") {
+		return time.Time{}, time.Time{}, false
+	}
+	parse := func(key string) time.Time {
+		value, _ := auth.Metadata[key].(string)
+		parsed, err := time.Parse(time.RFC3339, strings.TrimSpace(value))
+		if err != nil {
+			return time.Time{}
+		}
+		return parsed
+	}
+	granted = parse("login_granted_at")
+	if granted.IsZero() && !auth.CreatedAt.IsZero() {
+		granted = auth.CreatedAt
+	}
+	expires = parse("login_expires_at")
+	if expires.IsZero() && !granted.IsZero() {
+		if lifetime, okLifetime := auth.Metadata["refresh_token_expires_in"]; okLifetime {
+			if seconds, okSeconds := lifetime.(float64); okSeconds && seconds > 0 {
+				expires = granted.Add(time.Duration(seconds) * time.Second)
+			} else if seconds, okSeconds := lifetime.(int); okSeconds && seconds > 0 {
+				expires = granted.Add(time.Duration(seconds) * time.Second)
+			}
+		}
+		if expires.IsZero() {
+			expires = granted.Add(28 * 24 * time.Hour)
+		}
+	}
+	if granted.IsZero() && !expires.IsZero() {
+		granted = expires.Add(-28 * 24 * time.Hour)
+	}
+	if granted.IsZero() && expires.IsZero() {
+		return time.Time{}, time.Time{}, false
+	}
+	return granted, expires, true
+}
+
+// claudeLoginExpiryWarning names every Claude seat whose refresh grant runs
+// out within the next three days, in one combined message.
+func claudeLoginExpiryWarning(auths []*coreauth.Auth, now time.Time) string {
+	var due []string
+	for _, auth := range auths {
+		granted, expires, ok := claudeLoginDates(auth)
+		_ = granted
+		if !ok || expires.Before(now) || expires.After(now.Add(3*24*time.Hour)) {
+			continue
+		}
+		name := strings.TrimSpace(auth.Label)
+		if name == "" {
+			if email, _ := auth.Metadata["email"].(string); email != "" {
+				name = email
+			}
+		}
+		if name == "" {
+			name = auth.ID
+		}
+		due = append(due, fmt.Sprintf("%s (%s, grant expires %s)", name, auth.ID, expires.Format(time.DateOnly)))
+	}
+	if len(due) == 0 {
+		return ""
+	}
+	return "Claude logins expiring within 3 days: " + strings.Join(due, "; ")
+}
+
+// warnClaudeLoginExpiries raises one combined warning for the Claude seats
+// whose grant runs out within three days, at most once per day.
+func (h *Handler) warnClaudeLoginExpiries(now time.Time) {
+	if h == nil || h.authManager == nil {
+		return
+	}
+	message := claudeLoginExpiryWarning(h.authManager.List(), now)
+	if message == "" {
+		return
+	}
+	h.mu.Lock()
+	if h.lastClaudeExpiryWarningAt.After(now.Add(-24*time.Hour)) && h.lastClaudeExpiryWarning == message {
+		h.mu.Unlock()
+		return
+	}
+	h.lastClaudeExpiryWarning, h.lastClaudeExpiryWarningAt = message, now
+	h.mu.Unlock()
+	log.Warnf("%s", message)
 }
 
 func (h *Handler) pollUsage(ctx context.Context, auth *coreauth.Auth, fetch usageFetcher, record usageRecord, now time.Time) usageRecord {
@@ -272,7 +363,16 @@ func (h *Handler) pollUsage(ctx context.Context, auth *coreauth.Auth, fetch usag
 	if kind := usageKind(auth); usageUnauthorized(errFetch) && (kind == "claude" || kind == "codex") {
 		// The stored access token can be refused before it expires, and nothing
 		// else refreshes an idle login, so refresh once and read again (t10411).
-		refreshed, errRefresh := h.authManager.RefreshCredentialAfterUnauthorized(ctx, auth.ID, token)
+		// Claude refreshes without condemning the access token: a rejected
+		// refresh grant marks the seat as needing sign-in but it keeps serving
+		// until the access token ends.
+		var refreshed *coreauth.Auth
+		var errRefresh error
+		if kind == "claude" {
+			refreshed, errRefresh = h.authManager.RefreshCredentialAfterUsageUnauthorized(ctx, auth.ID)
+		} else {
+			refreshed, errRefresh = h.authManager.RefreshCredentialAfterUnauthorized(ctx, auth.ID, token)
+		}
 		if errRefresh != nil {
 			log.WithError(errRefresh).Warnf("usage refresh: %s %s: token refresh after HTTP 401 failed", auth.Provider, auth.ID)
 			record = usagePollFailure(record, fmt.Errorf("%w; token refresh failed: %v", errFetch, errRefresh), now, rand.Float64())
@@ -438,6 +538,10 @@ func (h *Handler) usageEntry(auth *coreauth.Auth) gin.H {
 	}
 	if len(record.BankedResets) > 0 {
 		entry["banked_resets"] = record.BankedResets
+	}
+	if granted, expires, ok := claudeLoginDates(auth); ok {
+		entry["login_granted_at"] = granted.UTC()
+		entry["login_expires_at"] = expires.UTC()
 	}
 	return entry
 }
