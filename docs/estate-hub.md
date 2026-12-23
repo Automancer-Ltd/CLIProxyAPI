@@ -189,8 +189,8 @@ until native-file mode is installed. A healthy HTTP response alone does not prov
 
 Devin models reach the hub through the Devin catalogue, which a hub on `models.devin-catalog: ""` reads
 from upstream (`router-for-me/models`) at start and every 3 hours, replacing the copy embedded in the
-binary. SWE-2.1 (released 24 Nov 2026) is not in upstream's catalogue yet, so the estate serves
-`estate/devin_models.json` (upstream plus `swe-2-1`) by pointing `models.devin-catalog` at its raw
+binary. The estate serves a filtered catalogue including Gemini Helium and SWE-2.1, excluding paid
+variants, by pointing `models.devin-catalog` at `estate/devin_models.json` via its raw
 GitHub URL; see [estate/README.md](../estate/README.md). The resolver needs no change: `devin/swe-2-1`
 at `medium` becomes Devin's `swe-2-1-medium`, and with no effort it defaults to `swe-2-1-high`, as for
 SWE-2. SWE-2.1 Lightning is paid on the Pro plan and is not in the catalogue.

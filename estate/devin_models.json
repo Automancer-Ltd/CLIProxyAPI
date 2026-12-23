@@ -1,6 +1,31 @@
 {
   "devin": [
     {
+      "id": "gemini-helium",
+      "object": "model",
+      "type": "devin",
+      "owned_by": "google",
+      "display_name": "Gemini Helium",
+      "context_length": 1048576,
+      "max_completion_tokens": 1000000,
+      "supportedInputModalities": [
+        "text",
+        "image"
+      ],
+      "supportedOutputModalities": [
+        "text"
+      ],
+      "thinking": {
+        "levels": [
+          "minimal",
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ]
+      }
+    },
+    {
       "id": "swe-2-1",
       "object": "model",
       "type": "devin",
