@@ -831,6 +831,12 @@ func (h *Handler) buildAuthFileEntryLocked(auth *coreauth.Auth, quota authFileQu
 		if oauthProvider := authOAuthProvider(auth); oauthProvider != "" {
 			entry["oauth_provider"] = oauthProvider
 		}
+		// When a Claude login was granted and when its refresh grant runs out,
+		// so a seat can be re-signed before the four-week limit.
+		if granted, expires, ok := claudeLoginDates(auth); ok {
+			entry["login_granted_at"] = granted.UTC().Format(time.RFC3339)
+			entry["login_expires_at"] = expires.UTC().Format(time.RFC3339)
+		}
 		// Optional Claude OAuth plan tier metadata captured from Anthropic's profile response.
 		// Only exposed on the maintained v8 surface; the deprecated v0 shape stays frozen.
 		if orgType, rateLimitTier := authClaudePlanMetadata(auth); orgType != "" || rateLimitTier != "" {

@@ -2500,6 +2500,29 @@ func (m *Manager) RefreshCredentialAfterUnauthorized(ctx context.Context, id, fa
 	return refreshed, nil
 }
 
+// RefreshCredentialAfterUsageUnauthorized refreshes a credential whose usage
+// endpoint refused its access token. Unlike the request path it does not
+// condemn the access token itself: the usage endpoint can refuse a token
+// that still serves inference, so a refresh refused with invalid_grant marks
+// the credential as needing sign-in but keeps it serving until the access
+// token expires.
+func (m *Manager) RefreshCredentialAfterUsageUnauthorized(ctx context.Context, id string) (*Auth, error) {
+	if m == nil {
+		return nil, errors.New("auth manager is nil")
+	}
+	id = strings.TrimSpace(id)
+	m.mu.RLock()
+	auth := m.auths[id].Clone()
+	m.mu.RUnlock()
+	if auth == nil {
+		return nil, errors.New("auth not found")
+	}
+	if !authHasRefreshCredential(auth) {
+		return nil, errors.New("credential has no refresh token")
+	}
+	return m.refreshAuthForRequest(ctx, id, "")
+}
+
 // persistRefreshedTOSViolation durably saves TOS deactivation and appeal
 // metadata recorded during a failed refresh while respecting lock ordering.
 func (m *Manager) persistRefreshedTOSViolation(ctx context.Context, id string, base *Auth) {

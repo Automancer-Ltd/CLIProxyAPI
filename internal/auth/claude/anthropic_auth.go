@@ -153,11 +153,12 @@ func isClaudeRefreshRetryable(err error) bool {
 // tokenResponse represents the response structure from Anthropic's OAuth token endpoint.
 // It contains access token, refresh token, and associated user/organization information.
 type tokenResponse struct {
-	AccessToken  string `json:"access_token"`
-	RefreshToken string `json:"refresh_token"`
-	TokenType    string `json:"token_type"`
-	ExpiresIn    int    `json:"expires_in"`
-	Organization struct {
+	AccessToken           string `json:"access_token"`
+	RefreshToken          string `json:"refresh_token"`
+	TokenType             string `json:"token_type"`
+	ExpiresIn             int    `json:"expires_in"`
+	RefreshTokenExpiresIn int    `json:"refresh_token_expires_in"`
+	Organization          struct {
 		UUID             string `json:"uuid"`
 		Name             string `json:"name"`
 		OrganizationType string `json:"organization_type"`
@@ -479,17 +480,27 @@ func (o *ClaudeAuth) ExchangeCodeForTokens(ctx context.Context, code, state stri
 		return nil, errDeviceIDs
 	}
 
-	// Create token data.
+	// Create token data. A fresh login starts the refresh grant's clock:
+	// refreshing does not extend it, so the grant date is fixed here and
+	// preserved by every later refresh.
+	grantedAt := time.Now()
+	loginExpiresAt := grantedAt.Add(28 * 24 * time.Hour)
+	if tokenResp.RefreshTokenExpiresIn > 0 {
+		loginExpiresAt = grantedAt.Add(time.Duration(tokenResp.RefreshTokenExpiresIn) * time.Second)
+	}
 	tokenData := ClaudeTokenData{
-		AccessToken:      tokenResp.AccessToken,
-		RefreshToken:     tokenResp.RefreshToken,
-		Email:            tokenResp.Account.EmailAddress,
-		AccountUUID:      tokenResp.Account.UUID,
-		OrganizationUUID: tokenResp.Organization.UUID,
-		OrganizationName: tokenResp.Organization.Name,
-		OrganizationType: strings.TrimSpace(tokenResp.Organization.OrganizationType),
-		RateLimitTier:    strings.TrimSpace(tokenResp.Organization.RateLimitTier),
-		Expire:           time.Now().Add(time.Duration(tokenResp.ExpiresIn) * time.Second).Format(time.RFC3339),
+		AccessToken:           tokenResp.AccessToken,
+		RefreshToken:          tokenResp.RefreshToken,
+		Email:                 tokenResp.Account.EmailAddress,
+		AccountUUID:           tokenResp.Account.UUID,
+		OrganizationUUID:      tokenResp.Organization.UUID,
+		OrganizationName:      tokenResp.Organization.Name,
+		OrganizationType:      strings.TrimSpace(tokenResp.Organization.OrganizationType),
+		RateLimitTier:         strings.TrimSpace(tokenResp.Organization.RateLimitTier),
+		Expire:                grantedAt.Add(time.Duration(tokenResp.ExpiresIn) * time.Second).Format(time.RFC3339),
+		RefreshTokenExpiresIn: tokenResp.RefreshTokenExpiresIn,
+		LoginGrantedAt:        grantedAt.Format(time.RFC3339),
+		LoginExpiresAt:        loginExpiresAt.Format(time.RFC3339),
 	}
 
 	// Replay the native login companion lookups and let the profile response win
@@ -652,16 +663,19 @@ func (o *ClaudeAuth) refreshTokensSingleFlight(ctx context.Context, refreshToken
 	if strings.TrimSpace(tokenResp.RefreshToken) == "" {
 		tokenResp.RefreshToken = refreshToken
 	}
+	// Refreshes never reset the grant dates: the caller preserves the stored
+	// login_granted_at/login_expires_at, so refreshing cannot extend the grant.
 	tokenData := &ClaudeTokenData{
-		AccessToken:      tokenResp.AccessToken,
-		RefreshToken:     tokenResp.RefreshToken,
-		Email:            tokenResp.Account.EmailAddress,
-		AccountUUID:      tokenResp.Account.UUID,
-		OrganizationUUID: tokenResp.Organization.UUID,
-		OrganizationName: tokenResp.Organization.Name,
-		OrganizationType: strings.TrimSpace(tokenResp.Organization.OrganizationType),
-		RateLimitTier:    strings.TrimSpace(tokenResp.Organization.RateLimitTier),
-		Expire:           time.Now().Add(time.Duration(tokenResp.ExpiresIn) * time.Second).Format(time.RFC3339),
+		AccessToken:           tokenResp.AccessToken,
+		RefreshToken:          tokenResp.RefreshToken,
+		Email:                 tokenResp.Account.EmailAddress,
+		AccountUUID:           tokenResp.Account.UUID,
+		OrganizationUUID:      tokenResp.Organization.UUID,
+		OrganizationName:      tokenResp.Organization.Name,
+		OrganizationType:      strings.TrimSpace(tokenResp.Organization.OrganizationType),
+		RateLimitTier:         strings.TrimSpace(tokenResp.Organization.RateLimitTier),
+		Expire:                time.Now().Add(time.Duration(tokenResp.ExpiresIn) * time.Second).Format(time.RFC3339),
+		RefreshTokenExpiresIn: tokenResp.RefreshTokenExpiresIn,
 	}
 	if ctx.Value(refreshTokensOnlyKey{}) == true {
 		return tokenData, nil
@@ -702,17 +716,20 @@ func (o *ClaudeAuth) refreshTokensSingleFlight(ctx context.Context, refreshToken
 //   - *ClaudeTokenStorage: A new token storage instance
 func (o *ClaudeAuth) CreateTokenStorage(bundle *ClaudeAuthBundle) *ClaudeTokenStorage {
 	storage := &ClaudeTokenStorage{
-		AccessToken:      bundle.TokenData.AccessToken,
-		RefreshToken:     bundle.TokenData.RefreshToken,
-		LastRefresh:      bundle.LastRefresh,
-		Email:            bundle.TokenData.Email,
-		AccountUUID:      bundle.TokenData.AccountUUID,
-		OrganizationUUID: bundle.TokenData.OrganizationUUID,
-		OrganizationName: bundle.TokenData.OrganizationName,
-		OrganizationType: strings.TrimSpace(bundle.TokenData.OrganizationType),
-		RateLimitTier:    strings.TrimSpace(bundle.TokenData.RateLimitTier),
-		DeviceIDs:        append([]string(nil), bundle.DeviceIDs...),
-		Expire:           bundle.TokenData.Expire,
+		AccessToken:           bundle.TokenData.AccessToken,
+		RefreshToken:          bundle.TokenData.RefreshToken,
+		LastRefresh:           bundle.LastRefresh,
+		Email:                 bundle.TokenData.Email,
+		AccountUUID:           bundle.TokenData.AccountUUID,
+		OrganizationUUID:      bundle.TokenData.OrganizationUUID,
+		OrganizationName:      bundle.TokenData.OrganizationName,
+		OrganizationType:      strings.TrimSpace(bundle.TokenData.OrganizationType),
+		RateLimitTier:         strings.TrimSpace(bundle.TokenData.RateLimitTier),
+		DeviceIDs:             append([]string(nil), bundle.DeviceIDs...),
+		Expire:                bundle.TokenData.Expire,
+		RefreshTokenExpiresIn: bundle.TokenData.RefreshTokenExpiresIn,
+		LoginGrantedAt:        bundle.TokenData.LoginGrantedAt,
+		LoginExpiresAt:        bundle.TokenData.LoginExpiresAt,
 	}
 
 	return storage
@@ -775,6 +792,29 @@ func (o *ClaudeAuth) UpdateTokenStorage(storage *ClaudeTokenStorage, tokenData *
 	storage.AccessToken = tokenData.AccessToken
 	storage.RefreshToken = tokenData.RefreshToken
 	storage.LastRefresh = time.Now().Format(time.RFC3339)
+	// Keep the original grant dates across refreshes; backfill them once for
+	// credentials stored before grant tracking existed.
+	if tokenData.RefreshTokenExpiresIn > 0 {
+		storage.RefreshTokenExpiresIn = tokenData.RefreshTokenExpiresIn
+	}
+	if storage.LoginGrantedAt == "" {
+		granted := tokenData.LoginGrantedAt
+		if granted == "" {
+			granted = time.Now().Format(time.RFC3339)
+		}
+		storage.LoginGrantedAt = granted
+	}
+	if storage.LoginExpiresAt == "" {
+		if tokenData.LoginExpiresAt != "" {
+			storage.LoginExpiresAt = tokenData.LoginExpiresAt
+		} else if parsed, err := time.Parse(time.RFC3339, storage.LoginGrantedAt); err == nil {
+			if tokenData.RefreshTokenExpiresIn > 0 {
+				storage.LoginExpiresAt = parsed.Add(time.Duration(tokenData.RefreshTokenExpiresIn) * time.Second).Format(time.RFC3339)
+			} else {
+				storage.LoginExpiresAt = parsed.Add(28 * 24 * time.Hour).Format(time.RFC3339)
+			}
+		}
+	}
 	if tokenData.Email != "" {
 		storage.Email = tokenData.Email
 	}

@@ -49,6 +49,45 @@ func RefreshClaude(ctx context.Context, cfg *config.Config, auth *cliproxyauth.A
 	claudeauth.StoreMetadataValue(&auth.Metadata, "expired", td.Expire)
 	claudeauth.StoreMetadataValue(&auth.Metadata, "type", "claude")
 	claudeauth.StoreMetadataValue(&auth.Metadata, "last_refresh", time.Now().Format(time.RFC3339))
+	// Keep the original grant dates: refreshing does not extend the login.
+	// Backfill them once for older credentials, preferring the record's
+	// creation time (when it was signed in) over now.
+	if td.RefreshTokenExpiresIn > 0 {
+		claudeauth.StoreMetadataValue(&auth.Metadata, "refresh_token_expires_in", td.RefreshTokenExpiresIn)
+	}
+	if claudeauth.ReadMetadataString(&auth.Metadata, "login_granted_at") == "" {
+		granted := auth.CreatedAt
+		if parsed, err := time.Parse(time.RFC3339, strings.TrimSpace(td.LoginGrantedAt)); err == nil && !parsed.IsZero() {
+			granted = parsed
+		} else if granted.IsZero() {
+			granted = time.Now()
+		}
+		claudeauth.StoreMetadataString(&auth.Metadata, "login_granted_at", granted.Format(time.RFC3339))
+	}
+	if claudeauth.ReadMetadataString(&auth.Metadata, "login_expires_at") == "" {
+		if td.LoginExpiresAt != "" {
+			claudeauth.StoreMetadataString(&auth.Metadata, "login_expires_at", td.LoginExpiresAt)
+		} else if granted, err := time.Parse(time.RFC3339, claudeauth.ReadMetadataString(&auth.Metadata, "login_granted_at")); err == nil {
+			if td.RefreshTokenExpiresIn > 0 {
+				claudeauth.StoreMetadataString(&auth.Metadata, "login_expires_at", granted.Add(time.Duration(td.RefreshTokenExpiresIn)*time.Second).Format(time.RFC3339))
+			} else {
+				claudeauth.StoreMetadataString(&auth.Metadata, "login_expires_at", granted.Add(28*24*time.Hour).Format(time.RFC3339))
+			}
+		}
+	}
+	if storage, ok := auth.Storage.(*claudeauth.ClaudeTokenStorage); ok && storage != nil {
+		cloned := *storage
+		if cloned.LoginGrantedAt == "" {
+			cloned.LoginGrantedAt = claudeauth.ReadMetadataString(&auth.Metadata, "login_granted_at")
+		}
+		if cloned.LoginExpiresAt == "" {
+			cloned.LoginExpiresAt = claudeauth.ReadMetadataString(&auth.Metadata, "login_expires_at")
+		}
+		if td.RefreshTokenExpiresIn > 0 {
+			cloned.RefreshTokenExpiresIn = td.RefreshTokenExpiresIn
+		}
+		auth.Storage = &cloned
+	}
 	return auth, nil
 }
 

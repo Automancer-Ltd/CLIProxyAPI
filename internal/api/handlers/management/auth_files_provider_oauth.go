@@ -249,6 +249,15 @@ func (h *Handler) RequestAnthropicToken(c *gin.Context) {
 		if len(tokenStorage.DeviceIDs) > 0 {
 			metadata[claude.ClaudeDeviceIDsMetadataKey] = append([]string(nil), tokenStorage.DeviceIDs...)
 		}
+		if tokenStorage.LoginGrantedAt != "" {
+			metadata["login_granted_at"] = tokenStorage.LoginGrantedAt
+		}
+		if tokenStorage.LoginExpiresAt != "" {
+			metadata["login_expires_at"] = tokenStorage.LoginExpiresAt
+		}
+		if tokenStorage.RefreshTokenExpiresIn > 0 {
+			metadata["refresh_token_expires_in"] = tokenStorage.RefreshTokenExpiresIn
+		}
 		fileName := claude.CredentialFileName(tokenStorage.Email, tokenStorage.OrganizationUUID, tokenStorage.AccountUUID)
 		record := &coreauth.Auth{
 			ID:       fileName,

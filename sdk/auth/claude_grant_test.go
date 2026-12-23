@@ -1,0 +1,91 @@
+package auth
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	claudeauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/claude"
+	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
+)
+
+func refreshClaudeFixtureAuth() *cliproxyauth.Auth {
+	return &cliproxyauth.Auth{
+		ID:        "claude-seat.json",
+		Provider:  "claude",
+		CreatedAt: time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC),
+		Metadata: map[string]any{
+			"access_token":  "old-access",
+			"refresh_token": "old-refresh",
+			"expired":       time.Date(2026, 11, 24, 17, 0, 0, 0, time.UTC).Format(time.RFC3339),
+		},
+	}
+}
+
+func refreshClaudeExchange(td *claudeauth.ClaudeTokenData) func(context.Context, *cliproxyauth.Auth, string) (*claudeauth.ClaudeTokenData, error) {
+	return func(context.Context, *cliproxyauth.Auth, string) (*claudeauth.ClaudeTokenData, error) {
+		return td, nil
+	}
+}
+
+// Refreshing must not reset the grant date: the seat keeps its original
+// sign-in and expiry, and backfills them from the record's creation time.
+func TestRefreshClaudePreservesLoginGrantDates(t *testing.T) {
+	auth := refreshClaudeFixtureAuth()
+	updated, err := RefreshClaude(context.Background(), nil, auth, nil, refreshClaudeExchange(&claudeauth.ClaudeTokenData{
+		AccessToken: "new-access", RefreshToken: "new-refresh",
+		Expire: time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC).Format(time.RFC3339),
+	}))
+	if err != nil {
+		t.Fatalf("RefreshClaude() error = %v", err)
+	}
+	if got := updated.Metadata["login_granted_at"]; got != "2026-11-24T09:00:00Z" {
+		t.Fatalf("login_granted_at = %v, want the 24 Nov sign-in", got)
+	}
+	if got := updated.Metadata["login_expires_at"]; got != "2026-12-22T09:00:00Z" {
+		t.Fatalf("login_expires_at = %v, want 28 days after the sign-in", got)
+	}
+	if updated.Metadata["access_token"] != "new-access" {
+		t.Fatalf("refresh did not rotate the access token: %v", updated.Metadata["access_token"])
+	}
+
+	// A second refresh, even one reporting a fresh refresh lifetime, keeps them.
+	updated2, err := RefreshClaude(context.Background(), nil, updated, nil, refreshClaudeExchange(&claudeauth.ClaudeTokenData{
+		AccessToken: "newer-access", RefreshToken: "newer-refresh",
+		Expire:                time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC).Format(time.RFC3339),
+		RefreshTokenExpiresIn: 2419200,
+	}))
+	if err != nil {
+		t.Fatalf("second RefreshClaude() error = %v", err)
+	}
+	if got := updated2.Metadata["login_granted_at"]; got != "2026-11-24T09:00:00Z" {
+		t.Fatalf("second refresh moved login_granted_at to %v", got)
+	}
+	if got := updated2.Metadata["login_expires_at"]; got != "2026-12-22T09:00:00Z" {
+		t.Fatalf("second refresh moved login_expires_at to %v", got)
+	}
+}
+
+// A fresh login with an upstream refresh lifetime dates the expiry from the
+// grant, not from now.
+func TestRefreshClaudeBackfillsGrantFromRefreshLifetime(t *testing.T) {
+	auth := &cliproxyauth.Auth{
+		ID:       "claude-fresh.json",
+		Provider: "claude",
+		Metadata: map[string]any{"access_token": "access", "refresh_token": "refresh"},
+	}
+	granted := time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC)
+	updated, err := RefreshClaude(context.Background(), nil, auth, nil, refreshClaudeExchange(&claudeauth.ClaudeTokenData{
+		AccessToken: "access", RefreshToken: "refresh",
+		Expire:                time.Date(2026, 11, 24, 17, 0, 0, 0, time.UTC).Format(time.RFC3339),
+		RefreshTokenExpiresIn: 2419200,
+		LoginGrantedAt:        granted.Format(time.RFC3339),
+		LoginExpiresAt:        granted.Add(28 * 24 * time.Hour).Format(time.RFC3339),
+	}))
+	if err != nil {
+		t.Fatalf("RefreshClaude() error = %v", err)
+	}
+	if updated.Metadata["login_granted_at"] != granted.Format(time.RFC3339) {
+		t.Fatalf("login_granted_at = %v, want the upstream grant time", updated.Metadata["login_granted_at"])
+	}
+}
