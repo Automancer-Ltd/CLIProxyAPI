@@ -1335,6 +1335,80 @@
           "max"
         ]
       }
+    },
+    {
+      "id": "claude-opus-5-6",
+      "object": "model",
+      "type": "devin",
+      "owned_by": "anthropic",
+      "display_name": "Claude Opus 5.6",
+      "context_length": 1000000,
+      "max_completion_tokens": 128000,
+      "supportedInputModalities": [
+        "text",
+        "image"
+      ],
+      "supportedOutputModalities": [
+        "text"
+      ],
+      "thinking": {
+        "levels": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      }
+    },
+    {
+      "id": "claude-sonnet-5-6",
+      "object": "model",
+      "type": "devin",
+      "owned_by": "anthropic",
+      "display_name": "Claude Sonnet 5.6",
+      "context_length": 1000000,
+      "max_completion_tokens": 128000,
+      "supportedInputModalities": [
+        "text",
+        "image"
+      ],
+      "supportedOutputModalities": [
+        "text"
+      ],
+      "thinking": {
+        "levels": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      }
+    },
+    {
+      "id": "deepseek-v4-1-flash-1214",
+      "object": "model",
+      "type": "devin",
+      "owned_by": "deepseek",
+      "display_name": "DeepSeek V4.1 Flash 1214",
+      "context_length": 1048576,
+      "max_completion_tokens": 384000,
+      "supportedInputModalities": [
+        "text",
+        "image"
+      ],
+      "supportedOutputModalities": [
+        "text"
+      ],
+      "thinking": {
+        "levels": [
+          "none",
+          "low",
+          "high",
+          "max"
+        ]
+      }
     }
   ]
 }
