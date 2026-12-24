@@ -7,6 +7,7 @@ Go 1.26+ proxy server providing OpenAI/Gemini/Claude/Codex compatible APIs with 
 - This checkout is the Automancer-Ltd fork. `gh` resolves to the upstream parent by default, so pass `--repo Automancer-Ltd/CLIProxyAPI` (base `main`), or a pull request lands upstream.
 - The fork's only CI is `.github/workflows/estate-ci.yml`. Leave the inherited workflows disabled: they retarget pull requests to upstream's `dev` and publish upstream's releases.
 - Production: this fork runs as the estate's model hub (m6, with standbys on auto-bee and auto-vps) and holds the account credentials. A merge deploys nothing. Release as [docs/estate-hub.md](docs/estate-hub.md) describes; never swap the binary by hand.
+- A run that merges to `main` owns getting it live: before finishing, release it, or file the release task and name it in the result. A task waiting on that release names route `estate-hub:hub-journal-release`, route type `hub-journal-release`; the Tracker matches both exactly, so any other spelling never wakes.
 
 ## Commands
 ```bash
