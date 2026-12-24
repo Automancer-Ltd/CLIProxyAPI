@@ -3,7 +3,6 @@ package auth
 import (
 	"context"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -230,34 +229,32 @@ func matchesAntigravitySnapshot(existing map[string]any, snapshotJSON []byte) bo
 	return deepEqualJSON(existing, expected)
 }
 
-// List enumerates all auth JSON files under the configured directory.
+// List enumerates the auth JSON files in the top level of the configured
+// directory, matching the file watcher. Copies kept in subfolders (for
+// example a backup taken before an edit) are not loaded as extra seats.
 func (s *FileTokenStore) List(ctx context.Context) ([]*cliproxyauth.Auth, error) {
 	dir := s.baseDirSnapshot()
 	if dir == "" {
 		return nil, fmt.Errorf("auth filestore: directory not configured")
 	}
-	entries := make([]*cliproxyauth.Auth, 0)
-	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if d.IsDir() {
-			return nil
-		}
-		if !strings.HasSuffix(strings.ToLower(d.Name()), ".json") {
-			return nil
-		}
-		auths, errReadAuths := s.readAuthFiles(path, dir)
-		if errReadAuths != nil {
-			return nil
-		}
-		if len(auths) > 0 {
-			entries = append(entries, auths...)
-		}
-		return nil
-	})
+	dirEntries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
+	}
+	entries := make([]*cliproxyauth.Auth, 0, len(dirEntries))
+	for _, entry := range dirEntries {
+		if entry.IsDir() {
+			continue
+		}
+		if !strings.HasSuffix(strings.ToLower(entry.Name()), ".json") {
+			continue
+		}
+		path := filepath.Join(dir, entry.Name())
+		auths, errReadAuths := s.readAuthFiles(path, dir)
+		if errReadAuths != nil {
+			continue
+		}
+		entries = append(entries, auths...)
 	}
 	return entries, nil
 }

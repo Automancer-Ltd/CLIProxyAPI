@@ -811,6 +811,41 @@ func TestFileTokenStoreLegacyExtensionlessMigrationAndExactDelete(t *testing.T) 
 	})
 }
 
+func TestFileTokenStoreListIgnoresSubfolderCopies(t *testing.T) {
+	baseDir := t.TempDir()
+	login := []byte(`{"type":"claude","access_token":"tok","email":"seat@example.com"}`)
+	if errWrite := os.WriteFile(filepath.Join(baseDir, "claude-seat.json"), login, 0o600); errWrite != nil {
+		t.Fatalf("write top-level auth file: %v", errWrite)
+	}
+	backupDir := filepath.Join(baseDir, "pre-edit-backup")
+	if errMkdir := os.MkdirAll(backupDir, 0o700); errMkdir != nil {
+		t.Fatalf("create backup subfolder: %v", errMkdir)
+	}
+	if errWrite := os.WriteFile(filepath.Join(backupDir, "claude-seat.json"), login, 0o600); errWrite != nil {
+		t.Fatalf("write subfolder copy: %v", errWrite)
+	}
+	deepDir := filepath.Join(backupDir, "nested")
+	if errMkdir := os.MkdirAll(deepDir, 0o700); errMkdir != nil {
+		t.Fatalf("create nested subfolder: %v", errMkdir)
+	}
+	if errWrite := os.WriteFile(filepath.Join(deepDir, "claude-other.json"), []byte(`{"type":"claude","access_token":"tok2"}`), 0o600); errWrite != nil {
+		t.Fatalf("write deeply nested copy: %v", errWrite)
+	}
+
+	store := NewFileTokenStore()
+	store.SetBaseDir(baseDir)
+	auths, errList := store.List(context.Background())
+	if errList != nil {
+		t.Fatalf("List() error = %v", errList)
+	}
+	if len(auths) != 1 {
+		t.Fatalf("List() returned %d auths, want only the top-level login", len(auths))
+	}
+	if auths[0].ID != "claude-seat.json" {
+		t.Fatalf("List() loaded %q, want claude-seat.json", auths[0].ID)
+	}
+}
+
 func TestFileStorePluginPrefixPatch(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "vendor.json"), []byte(`{"type":"vendor","prefix":"team/project"}`), 0o600); err != nil {
