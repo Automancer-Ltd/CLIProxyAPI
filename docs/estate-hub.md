@@ -32,52 +32,32 @@ keep their committed line endings. Boat shells can inherit `CAP_DAC_READ_SEARCH`
 permission-denial fixtures even for a non-root user. Run the tests with that capability dropped:
 `setpriv --inh-caps=-dac_read_search --ambient-caps=-dac_read_search go test ./...`.
 
-Build the deployed artifacts from the verified commit (the merged `main` commit, so the served revision matches
-`main`) with one command. It refuses a dirty tree or a commit without the Codex refresh journal, downloads the
-`go.mod` toolchain when the host has none (m6 has none), checks it against go.dev's published SHA256, and prints
-both candidates' SHA256 lines:
+Release the merged `main` commit with one command from the automancer-ops repository (t44609):
 
 ```bash
-scripts/estate-build.sh dist      # prints "candidates dist/<commit>-<time>-<pid>": cliproxyapi-darwin-arm64 (m6),
-                                  # cliproxyapi-linux-amd64 (standbys) and SHA256SUMS; each run gets its own folder
+python3 <ops checkout>/scripts/hub-release-run.py <full commit> \
+  --instruction-at <ISO time of the original instruction> --instruction-ref "<where it is>"
 ```
 
-The toolchain stays in `ESTATE_BUILD_CACHE` (default `$TMPDIR/estate-build`); run the tests with it as
-`"$ESTATE_BUILD_CACHE/go<version>/go/bin/go" test ./...`, with `GOTOOLCHAIN=local`.
+It builds both candidates, stages them, swaps m6, auto-bee and auto-vps together, records the release clock, runs
+every after-live check including estate-watch, and releases its lease. Its exit codes, `--check` and the by-hand
+procedure are in
+[hub-journal-release.md](https://github.com/Automancer-Ltd/automancer-ops/blob/main/docs/hub-journal-release.md).
+Do not swap the binary by hand: a live, primary-only swap is refused by `hub-apply.py`, because a standby could then
+refresh a Codex grant whose outcome the old binary left unknown.
 
-Before replacing the executable, record a baseline with estate-watch
-`deploy.start({product: "estate-hub", host: "m6", commit: "<full sha>"})` and keep the returned run
-id. It reads the served revision from `https://hub-svc.automancer.uk/revision`, which sits behind
-Cloudflare Access and reports only the commit; no management key is involved. After the swap, call
-`deploy.verify({run: "<run id>"})` and read its verdict with `deploy.get`. `deploy.recent({product:
-"estate-hub"})` lists the retained runs.
-
-Do not swap the binary by hand. Release it with the automancer-ops detached transaction
-([hub-journal-release.md](https://github.com/Automancer-Ltd/automancer-ops/blob/main/docs/hub-journal-release.md)),
-the one procedure for a hub binary. It replaces m6, auto-bee and auto-vps together, so a standby cannot refresh a
-Codex grant whose outcome the old binary left unknown, and it rolls all three back if any step fails. A live,
-primary-only swap is refused by `hub-apply.py` for that reason. The kit is installed in
-`~/.local/share/hub-release` on all three hosts (19 Nov 2026, t20576); the auto-bee and auto-vps standby controllers
-are the journal-aware ones.
-
-1. Build both candidates from one commit with `scripts/estate-build.sh` (above).
-2. Stage each at `~/.local/state/hub-release/candidate` on its host and take SHA256 from the local build bytes.
-3. Fill the manifest and run `scripts/hub-release.py start` as that document's "Stage and start" says. While
-   the transaction holds its release fence, `hub-apply.py` answers `busy` instead of starting a config reload, so
-   it cannot read the restart as a failed reload. (The 18 Nov 2026 t20568 rollback came from a hand swap with no fence.)
-4. Wait for `result` to report `ok`. `rolled_back` and `rollback_failed` leave the retained state described there.
+`scripts/estate-build.sh` is the build the command runs. It refuses a dirty tree or a commit without the Codex refresh
+journal, downloads the `go.mod` toolchain when the host has none, checks it against go.dev's published SHA256 and
+prints both candidates' SHA256 lines. The toolchain stays in `ESTATE_BUILD_CACHE` (default `$TMPDIR/estate-build`);
+run the tests with it as `"$ESTATE_BUILD_CACHE/go<version>/go/bin/go" test ./...`, with `GOTOOLCHAIN=local`.
 
 The m6 service is `gui/$(id -u)/uk.automancer.hub`, executable `~/.local/hub/cliproxyapi`; the first spawn after a
 replacement can fail with `OS_REASON_CODESIGNING` and launchd's KeepAlive retry has recovered it within seconds.
 The standbys run `~/.local/hub-standby/cliproxyapi`. Before an outage relies on a new build, use the spare-port proof in
 [ops hub-failover.md](https://github.com/Automancer-Ltd/automancer-ops/blob/main/docs/hub-failover.md#spare-port-proof-and-releases).
-After `ok`, confirm all three `--version` lines name the same commit and read each guard's `hub-standby.service`
-journal: a `primary config and credentials mirrored` line after the install means the commits matched.
 
-Verify the running revision, `/healthz`, `/hub`, and the credential usage response. Compare
-the account inventory before and after, and inspect poll errors. Executor's `hub-readonly.usage`
-reads that inventory without exposing the management key. If direct SSH from a lane device
-refuses its key, use that device's configured fleet transit route; never copy private keys.
+Executor's `hub-readonly.usage` reads the account inventory without exposing the management key. If direct SSH from a
+lane device refuses its key, use that device's configured fleet transit route; never copy private keys.
 
 On m6 the hub itself listens on `127.0.0.1:8317`, which Tailscale serves to the tailnet as
 `https://waseems-mac-mini-m6.taild6c90e.ts.net:8317`. `127.0.0.1:8316` is `hub-forward`, which
@@ -85,9 +65,9 @@ passes every header through to that address. m6 has no Go toolchain and no BWS w
 management endpoint, run `bwrun K=AUT_HUB_MANAGEMENT_KEY` on auto-vps (`hc exec --on auto-vps`) and
 send the key to the tailnet address on stdin (`curl -H @-`), never in argv.
 
-Rollback: the transaction rolls back by itself on failure. After an `ok` release you want to undo, run a new
-transaction with the previous revision's candidates; do not copy an old binary back by hand. The binary update does not require changing the
-hub config or credential files.
+Rollback: the transaction rolls back by itself on failure. After an `ok` release you want to undo, run the release
+command with the previous commit and `--rollback`; do not copy an old binary back by hand. The binary update does not
+require changing the hub config or credential files.
 
 ## Config
 
