@@ -231,6 +231,34 @@ func (h *Handler) refreshUsage(ctx context.Context, now time.Time) {
 	}
 }
 
+// claudeLoginRefreshLifetime returns the refresh-grant lifetime currently
+// in the login's metadata, as reported by Anthropic, or zero when none is
+// recorded. It normalises the shapes the fields take in files and in
+// storage (int, float64 from JSON decoding, or a numeric string).
+func claudeLoginRefreshLifetime(auth *coreauth.Auth) time.Duration {
+	if auth == nil {
+		return 0
+	}
+	seconds := int64(0)
+	switch v := auth.Metadata["refresh_token_expires_in"].(type) {
+	case int:
+		seconds = int64(v)
+	case int64:
+		seconds = v
+	case float64:
+		seconds = int64(v)
+	case string:
+		parsed, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+		if err == nil {
+			seconds = parsed
+		}
+	}
+	if seconds <= 0 {
+		return 0
+	}
+	return time.Duration(seconds) * time.Second
+}
+
 // claudeLoginDates returns when a Claude login was granted and when its
 // refresh grant stops working. Refreshing does not extend the grant, so the
 // expiry is fixed at sign-in (28 days by default, or the lifetime Anthropic
@@ -253,15 +281,22 @@ func claudeLoginDates(auth *coreauth.Auth) (granted, expires time.Time, ok bool)
 	granted = parse("login_granted_at")
 	expires = parse("login_expires_at")
 	if expires.IsZero() && !granted.IsZero() {
-		if lifetime, okLifetime := auth.Metadata["refresh_token_expires_in"]; okLifetime {
-			if seconds, okSeconds := lifetime.(float64); okSeconds && seconds > 0 {
-				expires = granted.Add(time.Duration(seconds) * time.Second)
-			} else if seconds, okSeconds := lifetime.(int); okSeconds && seconds > 0 {
-				expires = granted.Add(time.Duration(seconds) * time.Second)
-			}
-		}
-		if expires.IsZero() {
+		if lifetime := claudeLoginRefreshLifetime(auth); lifetime > 0 {
+			expires = granted.Add(lifetime)
+		} else {
 			expires = granted.Add(28 * 24 * time.Hour)
+		}
+	}
+	if expires.IsZero() && granted.IsZero() {
+		// Last refresh plus the remaining lifetime Anthropic reported bounds
+		// the real expiry from above: the grant was made no later than that
+		// refresh and cannot live past last_refresh+refresh_token_expires_in.
+		// Reporting that bound as the expiry keeps a seat whose sign-in was
+		// never recorded (the 29 Nov cohort) warned about instead of silent
+		// forever. The sign-in stays unknown: no date is invented for it.
+		lastRefresh := parse("last_refresh")
+		if lifetime := claudeLoginRefreshLifetime(auth); !lastRefresh.IsZero() && lifetime > 0 {
+			expires = lastRefresh.Add(lifetime)
 		}
 	}
 	if granted.IsZero() && expires.IsZero() {
