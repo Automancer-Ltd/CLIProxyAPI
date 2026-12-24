@@ -1,80 +1,111 @@
-# T3 Code on auto-vps
+# T3 Code across the estate
 
-T3 Code's main server runs on auto-vps, and every estate machine is also an environment of its own that the
-apps can start threads on (Waseem, 2 Nov 2026, replacing "every other machine is a client"; see Environments below). Each provider that can go
-through the estate hub does: one Claude instance and one Codex instance, both on the hub, never
-several accounts inside T3 (Waseem, 28 Oct 2026, following Theo's advice in
-[theo-gist-2026-10.md](theo-gist-2026-10.md)). Every thread runs in **Full access**.
+T3 Code's main server runs on auto-vps, and every estate machine runs its own T3 environment that the
+apps can start threads on (Waseem, 2 Nov 2026; see Environments below). Every machine offers the
+exact same **seven harnesses** in the picker (Waseem, 24 Dec 2026, `optchat:244473` / `t44816`):
+**Claude, Codex, Antigravity, Devin, OpenCode, Muse, and Pi**. Kimi and Grok are disabled in the
+picker (their CLIs/logins are not deleted). OMP stays installed on `m6`, `mbp`, and `auto-vps`
+(outside the T3 picker). DeepSeek's `dsh` CLI is installed on every machine for factory runs
+(outside the T3 picker).
 
-Last verified: 2026-10-28 on auto-vps (T3 0.1.2; moved to the nightly train 22:05, see Updates). Each instance below answered a one-word thread
-started with `t3 thread start . "Reply with the single word pong" --provider <id> --model <model> --wait`.
+Every thread runs in **Full access**.
+
+Last verified: 2026-12-24 (`t44816`). On `m6`, `auto-vps`, `auto-bee`, `auto-hst`, `auto-vault`,
+`omarchy`, and `mbp`, all five added harnesses (`antigravity`, `acpRegistry_devin`, `opencode`,
+`muse`, `pi-hub`) report `ready` and answered a one-word test thread (`Reply with the single word
+pong`). `claude` and `codex` answered on `auto-vps`, `auto-bee`, `auto-hst`, and `auto-vault`; on
+`omarchy` and `mbp`, `claude` answered while T3's built-in `codex` hit a pre-existing launcher
+shadowing issue (`Missing environment variable: HUB_ACCESS_KEY`) because `codex-hub-launcher` was
+not first on the T3 server's `PATH`. `wasnewpc` was offline during the run and has a follow-up task.
 
 ## Where things are
 
 | What | Where |
 |---|---|
-| Server | user unit `t3code.service`, `http://127.0.0.1:3773`; tailnet `https://automancer-vps.taild6c90e.ts.net:3773` (Tailscale Serve) |
+| Main server | `auto-vps` user unit `t3code.service`, `http://127.0.0.1:3773`; tailnet `https://automancer-vps.taild6c90e.ts.net:3773` (Tailscale Serve) |
 | T3 home | `~/.t3` (settings `~/.t3/userdata/settings.json`; secrets in T3's own secret store, never in that file) |
-| Provider config dirs | `~/.config/t3-hub/{claude,codex,pi,opencode}` (mode 700; no keys in them) |
-| Settings as code | [estate-hub-devices/t3-hub-instances.mjs](estate-hub-devices/t3-hub-instances.mjs): writes every instance, the defaults and the hub usage source; its header has the dry-run and run commands |
-| Hub keys | BWS `AUT_HUB_ACCESS_KEY` (instances, as sensitive env vars), `AUT_HUB_MANAGEMENT_KEY` (T3's usage panel) |
+| Provider config dirs | `~/.config/t3-hub/{claude,codex,pi,opencode}` on `auto-vps` (mode 700; no keys in them) |
+| Parity script | [estate-hub-devices/t3-hub-instances.mjs](estate-hub-devices/t3-hub-instances.mjs): idempotent script for every machine; merges over the live map and never touches Claude/Codex instances |
+| Keys | BWS `AUT_HUB_AGY_KEY` (Antigravity — must be the agy key, not the general hub key), `AUT_OPENCODE_GO_API_KEY` (OpenCode Go), `AUT_HUB_ACCESS_KEY_<HOST>` (hub access for Codex/Pi), `AUT_HUB_MANAGEMENT_KEY` (T3's usage panel) |
 
-The script is the source of truth. A `providerInstances` write replaces the whole map, so edit the
-script and rerun it rather than changing one instance through the API. The script reads the live map
-from `~/.t3/userdata/settings.json` and writes its own instances over it, so an instance added in the
-app and not yet listed in the script is kept, not deleted (t14159). List such an instance in the script.
+The parity script is the source of truth for adding a new machine or a new harness. A
+`providerInstances` write replaces the whole map, so the script reads the live map from
+`~/.t3/userdata/settings.json`, merges the five non-built-in harnesses over it, disables `kimi-hub`
+and `grok` if present, backs up the file (`settings.json.bak-harness-parity-<stamp>`), and leaves
+every other instance (including `claude-hub`/`codex-hub` on `auto-vps` or built-in Claude/Codex
+elsewhere) untouched (t14159).
 
-Run `node docs/estate-hub-devices/t3-hub-instances.mjs --dry-run` on auto-vps first. It needs no keys
-and writes nothing. It prints which instances the run would add, change, leave unchanged, keep
-unlisted, and remove; `removed` is always empty. Every instance listed as changed is replaced when the
-script runs. On 2 Nov 2026, with the PATH that `claude-hub` already holds, it reported all 12 instances
-unchanged. From a plain login shell it reported `claude-hub` changed, because the shell's PATH differs
-from the PATH that `t3 serve` started with.
+### Onboarding a new machine
 
-The Claude instance starts with `USE_BUILTIN_RIPGREP=0` and a full PATH with
-`/opt/automancer/bin/agent-shims` first. The generator takes the remaining PATH
-from its launch environment, so run it with the host's normal login PATH and a
-real `rg` behind the shims. T3 passes values literally; `$PATH` in an environment
-entry will not expand. Claude's native Grep chooses its binary before user
-settings and hooks load. Installation and synthetic verification are in
-`Automancer-Ltd/automancer-ops`, `runbooks/claude-search-shims.md` (t12269).
+1. Ensure the CLIs are installed (do not install second copies if `mise` already manages them, as on `omarchy`):
+   - `opencode`: `npm install -g --allow-scripts=opencode-ai opencode-ai@1.19.6` (or `mise` on `omarchy`)
+   - `muse`: install `~/.local/bin/muse-launcher` from `https://api.meta.ai/muse-launcher.sh`, symlink `~/.local/bin/muse` -> `muse-launcher` (on `auto-vps`, symlink `~/.local/bin/muse` -> `/opt/automancer/bin/muse` so traffic uses the UK tunnel proxy at `127.0.0.1:3128`), and run `muse --version` once before refreshing so the launcher downloads its binary update.
+   - `devin`: prepared through T3's ACP registry (`server.prepareAcpRegistryAgent`).
+   - `agy`, `pi`, `dsh`: already installed on estate runners; verify `command -v agy pi dsh`.
+2. Ensure provider logins exist:
+   - `muse`: `~/.config/muse/auth.json` (mode 600)
+   - `devin`: `~/.local/share/devin/credentials.toml` (mode 600)
+   - `opencode`: OpenCode Go key from BWS `AUT_OPENCODE_GO_API_KEY` in `~/.local/share/opencode/auth.json` (OpenCode 1.x) and/or `~/.local/share/opencode/opencode.db` table `credential` (OpenCode 2.x; note v2.6+ requires `{"type":"key","key":"..."}` rather than `{"type":"api","key":"..."}`)
+   - `antigravity`: configured automatically by the parity script using BWS `AUT_HUB_AGY_KEY` and `GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:8316`. Using the general hub key shows `ready` in T3 but fails turns with `model_not_allowed`.
+3. Dry-run, apply, prepare, and verify without restarting T3:
+   ```bash
+   node docs/estate-hub-devices/t3-hub-instances.mjs --dry-run
+   T3_TOKEN=$(t3 auth session issue --label t3-harness-parity --ttl 15m \
+     --scope settings:write --scope providers:manage --scope orchestration:read \
+     --token-only 2>/dev/null | grep -E '^[A-Za-z0-9._~+/=-]{40,}$') \
+     bwrun AGYKEY=AUT_HUB_AGY_KEY -- node docs/estate-hub-devices/t3-hub-instances.mjs
+   ```
+   Then run RPC calls `server.prepareAcpRegistryAgent {agentId:"devin"}`,
+   `provider.auth.start {instanceId:"antigravity"}`, and `server.refreshProviders {}`.
+   Verify every harness answers a real one-word thread (`t3 thread start <project> "Reply with the single word pong" --provider <id> --model <model> --wait --json`).
+   Finally, revoke every temporary session you issued (`t3 auth session list` / `t3 auth session revoke <id>`).
 
-Changing a provider instance can close its previous scope. Before rerunning the
-generator or changing `claude-hub.environment`, check the installed T3 version's
-lifecycle and ensure no Claude sessions can be interrupted. The generator still
-overwrites every instance it lists, so copy newer app changes to those instances
-into the script first. A settings write is not proof that a new Claude launch uses the shim.
+Never restart T3 or modify a live Claude/Codex instance while sessions are running. On macOS
+(`mbp`), match the `t3` binary version to the running `t3 serve` process under
+`~/.t3/runtime/versions/<ver>/t3` to avoid `ServerOwnsDatabaseError`.
 
 ## Instances
 
-| Instance id | Name in T3 | Reaches models through | Models |
+| Instance id | Name in T3 | Status | Notes |
 |---|---|---|---|
-| `claude-hub` | Claude (hub) | hub: `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CONFIG_DIR=~/.config/t3-hub/claude` | T3's Claude list (Fable, Opus, Sonnet, Haiku) |
-| `codex-hub` | Codex (hub) | hub: `CODEX_HOME=~/.config/t3-hub/codex`, provider `cliproxy`, websockets on | Sol, Astra, Luna, and Terra as a custom model |
-| `pi-hub` | Pi (hub) | hub: `PI_CODING_AGENT_DIR=~/.config/t3-hub/pi`, provider `hub` only | only hub models with no native provider in T3 (Waseem, 28 Oct): DeepSeek Flash (the default, DeepSeek pay-as-you-go), GLM 5.3 Flash, the two CommandCode copies, Devin SWE-2 and Lightning, the four `local/*` models. List and default in `~/.config/t3-hub/pi/{models,settings}.json` (not the standalone pi's `~/.pi/agent`) |
-| `opencode` | OpenCode | OpenCode's own logins (Zen free models, OpenCode Go). OpenCode 2.2 ignores `OPENCODE_CONFIG`, so it also loads the hub provider from the global `~/.config/opencode/opencode.jsonc` | eight shown (Waseem, 28 Oct): Beam Free, DeepSeek V4.1 Flash (Go) and Free, GLM 5.3 Flash (Go) and Free, Nemotron 3.5 Lightning Free and Super VL Free, Qwen3.8 Flash (Go); the rest hidden in T3 |
-| `kimi-hub` | Kimi (hub) | Kimi CLI as a local ACP command (`kimi acp`), `KIMI_CODE_HOME=~/.config/t3-hub/kimi` with the hub as its only provider ([t3-kimi-config.toml](estate-hub-devices/t3-kimi-config.toml)) | K3, K3.1 Pro |
-| `grok` | Grok | its own login (`grok login` on auto-vps); Grok also covers the Cursor models, so there is no Cursor instance | `t3` lists them |
-| `muse` | Muse Code | its own login (`muse login` on auto-vps) | Wonder, Wonder Full, Spark |
-| `antigravity` | Antigravity | T3's managed Antigravity runtime and its own Google sign-in (not the `agy` CLI's login) | listed after sign-in |
-| `acpRegistry_devin` | Devin | ACP Registry agent `devin` (distribution `auto`) talking to Cognition's servers, not the hub; added in the app and found enabled on 2 Nov 2026 | listed by the agent |
+| `claude-hub` / built-in `claudeAgent` | Claude | enabled | Hub on `auto-vps` (`ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN`, `USE_BUILTIN_RIPGREP=0`, `/opt/automancer/bin/agent-shims` first on `PATH`); built-in elsewhere |
+| `codex-hub` / built-in `codex` | Codex | enabled | Hub on `auto-vps` (`CODEX_HOME=~/.config/t3-hub/codex`, provider `cliproxy`, websockets on); built-in elsewhere |
+| `antigravity` | Antigravity | enabled | Hub via `GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:8316` and `authMethod: "gemini-api-key"` using BWS `AUT_HUB_AGY_KEY` (not the general hub key, and not Google sign-in) |
+| `acpRegistry_devin` | Devin | enabled | ACP Registry agent `devin` (distribution `auto`), prepared via `server.prepareAcpRegistryAgent` |
+| `opencode` | OpenCode | enabled | OpenCode's own logins (OpenCode Go from BWS `AUT_OPENCODE_GO_API_KEY`; v1.x uses `auth.json` with `type: "api"`, v2.6+ uses `opencode.db` `credential` table with `type: "key"`) |
+| `muse` | Muse Code | enabled | Meta login in `~/.config/muse/auth.json`; on Vienna-hosted `auto-vps`, `~/.local/bin/muse` points at `/opt/automancer/bin/muse` to route through the UK tunnel proxy (`127.0.0.1:3128`) |
+| `pi-hub` | Pi (hub) | enabled | Hub via `PI_CODING_AGENT_DIR=~/.config/t3-hub/pi` on `auto-vps` or `~/.pi/agent` elsewhere |
+| `kimi-hub` | Kimi (hub) | disabled | Removed from picker 24 Dec 2026 (`t44816`); CLI/login files kept |
+| `grok` | Grok | disabled | Removed from picker 24 Dec 2026 (`t44816`); CLI/login files kept |
+| `cursor` | Grok Build | disabled | Retired/disabled |
 
-The built-in `claudeAgent`, `codex` and `cursor` instances are switched off. The Claude and Codex
-config dirs link back to Waseem's instructions, skills, hooks and plugins in `~/.claude` and
-`~/.codex`, but hold no login, so his own seat is untouched. Live lists: Settings → Providers, or
-`orchestrator_capabilities` from any T3 agent.
+### Per-machine check matrix (24 Dec 2026)
 
-Defaults: new threads and all eight projects start on Claude (hub) Opus in Full access; delegated
-children inherit Full access. Thread titles and commit text use Codex (hub) Luna. Settings →
-Providers → Usage shows the hub's pooled limits (usage source `hub`, kind `cliproxy`).
+| Machine | Active T3 home | All 5 added harnesses ready + pong | `claude` + `codex` | `dsh` installed | Notes |
+|---|---|---|---|---|---|
+| `m6` | `~/.t3` (:3773) | yes (Gandalf, 24 Dec) | yes | yes (`0.3.0-rc.4`) | OMP stays |
+| `auto-vps` | `~/.t3` (:3773) | yes (`antigravity`, `acpRegistry_devin`, `opencode`, `muse`, `pi-hub`) | yes (`claude-hub`, `codex-hub`) | yes (`0.3.0-rc.4`) | `kimi-hub`, `grok` disabled; `~/.local/bin/muse` -> `/opt/automancer/bin/muse`; OMP stays |
+| `auto-bee` | `~/.t3` (:3773) | yes | yes | yes (`0.3.0-rc.4`) | `muse` + `devin` + `opencode-go` logins installed |
+| `auto-hst` | `~/.t3` (:3773) | yes | yes | yes (`0.3.0-rc.4`) | `devin` + `opencode-go` logins installed |
+| `auto-vault` | `~/.t3` (:3773) | yes | yes | yes (`0.3.0-rc.4`) | `muse` + `devin` logins installed; `opencode-go` key refreshed |
+| `omarchy` | `~/.t3` (:3773) | yes | `claude` yes; `codex` fails missing `HUB_ACCESS_KEY` (mise wrapper shadows `~/.local/bin/codex`) | yes (`0.3.0-rc.4`) | Uses mise installs for `devin`, `opencode` (2.6.7), `muse` |
+| `mbp` | `~/.t3` (:3773) | yes | `claude` yes; `codex` fails missing `HUB_ACCESS_KEY` (standalone symlink shadows `codex-hub-launcher`) | yes (`0.3.0-rc.4`) | `opencode-go` key refreshed; OMP stays |
+| `wasnewpc` | offline | follow-up filed | follow-up filed | unchecked | Offline on 24 Dec 2026 |
+
+The Claude instance on `auto-vps` starts with `USE_BUILTIN_RIPGREP=0` and a full PATH with
+`/opt/automancer/bin/agent-shims` first. The Claude and Codex config dirs link back to Waseem's
+instructions, skills, hooks and plugins in `~/.claude` and `~/.codex`, but hold no login, so his
+own seat is untouched. Live lists: Settings → Providers, or `orchestrator_capabilities` from any
+T3 agent.
 
 ## OpenCode's keys
 
-OpenCode 2.2 keeps provider keys in its database (`~/.local/share/opencode/opencode.db`, table
-`credential`), not in `auth.json`; editing `auth.json` changes nothing. On 28 Oct 2026 the database
-held an expired OpenCode Go key while BWS `AUT_OPENCODE_GO_API_KEY` worked, so every Go model failed
-with "This API key has expired" (t9518). Replace a key with `opencode auth login opencode-go`
-(interactive), or write the BWS value into that row from a script that reads it from the environment.
+OpenCode 1.x reads `~/.local/share/opencode/auth.json` (`{"opencode-go": {"type": "api", "key": "..."}}`).
+OpenCode 2.x reads provider keys from its SQLite database (`~/.local/share/opencode/opencode.db`,
+table `credential`), not `auth.json`. On OpenCode 2.6.7 (`omarchy`), the `value` column requires
+`{"type": "key", "key": "..."}` — passing `{"type": "api", ...}` fails schema validation with HTTP 500.
+On 28 Oct 2026 the database held an expired OpenCode Go key while BWS `AUT_OPENCODE_GO_API_KEY`
+worked (t9518); on 24 Dec 2026 `auto-vault` and `mbp` had expired keys replaced from the same BWS secret.
 
 ## Which models each provider shows
 
