@@ -712,6 +712,46 @@ func TestClaudeLoginDatesUnknownUntilRecorded(t *testing.T) {
 	}
 }
 
+// A seat signed in before grant dates were recorded keeps no invented
+// sign-in, but still gets an expiry bound for the warning: the last refresh
+// plus the lifetime Anthropic reported. Once it is within three days the
+// combined warning names it (the situation live on 24 Dec 2026).
+func TestClaudeLoginDatesBoundExpiryWhenGrantUnrecorded(t *testing.T) {
+	lastRefresh := time.Date(2026, 12, 24, 20, 39, 25, 0, time.UTC)
+	bound := lastRefresh.Add(time.Duration(326521) * time.Second)
+	auth := &coreauth.Auth{ID: "claude-legacy.json", Provider: "claude", Label: "Claude GDP Max 20",
+		CreatedAt: lastRefresh.Add(30 * 24 * time.Hour),
+		Metadata: map[string]any{
+			"last_refresh":             lastRefresh.Format(time.RFC3339),
+			"refresh_token_expires_in": 326521,
+		}}
+	granted, expires, ok := claudeLoginDates(auth)
+	if !ok || !granted.IsZero() {
+		t.Fatalf("dates = (%v, %v, %v), want unknown sign-in", granted, expires, ok)
+	}
+	if !expires.Equal(bound) {
+		t.Fatalf("expiry = %v, want last refresh plus reported lifetime %v", expires, bound)
+	}
+	if entry := (&Handler{}).usageEntry(auth); entry["login_granted_at"] != nil || entry["login_expires_at"] == nil {
+		t.Fatalf("entry = %#v, want no granted date and the bound expiry", entry)
+	}
+	// Within three days of the bound the combined warning names the seat.
+	now := bound.Add(-2 * 24 * time.Hour)
+	warning := claudeLoginExpiryWarning([]*coreauth.Auth{auth}, now)
+	if !strings.Contains(warning, "Claude GDP Max 20") || !strings.Contains(warning, bound.Format(time.DateOnly)) {
+		t.Fatalf("warning = %q, want the legacy seat named with its bound expiry", warning)
+	}
+	if warning := claudeLoginExpiryWarning([]*coreauth.Auth{auth}, now.Add(-25*time.Hour)); warning != "" {
+		t.Fatalf("warning = %q, want silence more than three days out", warning)
+	}
+	// No reported lifetime means no bound: unknown stays unknown.
+	bare := &coreauth.Auth{ID: "claude-bare.json", Provider: "claude",
+		Metadata: map[string]any{"last_refresh": lastRefresh.Format(time.RFC3339)}}
+	if _, _, ok := claudeLoginDates(bare); ok {
+		t.Fatal("login dates reported without a recorded grant or reported lifetime")
+	}
+}
+
 // One combined warning names every seat due within three days, and only those.
 func TestClaudeLoginExpiryWarningNamesAllDueSeats(t *testing.T) {
 	granted := time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC)
