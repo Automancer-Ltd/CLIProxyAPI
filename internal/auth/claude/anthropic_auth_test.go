@@ -194,6 +194,16 @@ func TestExchangeRecordsLoginGrantDates(t *testing.T) {
 	if storage.LoginGrantedAt != bundle.TokenData.LoginGrantedAt || storage.LoginExpiresAt != bundle.TokenData.LoginExpiresAt {
 		t.Fatalf("refresh moved grant dates to %q/%q", storage.LoginGrantedAt, storage.LoginExpiresAt)
 	}
+	// A refresh of a seat with no recorded grant invents none.
+	unknown := &ClaudeTokenStorage{Email: "user@example.com"}
+	auth.UpdateTokenStorage(unknown, &ClaudeTokenData{
+		AccessToken: "new-access", RefreshToken: "new-refresh",
+		Expire:                time.Now().Add(time.Hour).Format(time.RFC3339),
+		RefreshTokenExpiresIn: 2419200,
+	})
+	if unknown.LoginGrantedAt != "" || unknown.LoginExpiresAt != "" {
+		t.Fatalf("refresh invented grant dates %q/%q, want unknown", unknown.LoginGrantedAt, unknown.LoginExpiresAt)
+	}
 }
 
 func TestExchangeCodeForTokensUsesNative220ControlPlaneShape(t *testing.T) {

@@ -668,28 +668,44 @@ func TestStencilUsage(t *testing.T) {
 	}
 }
 
-// The usage listing must show when a Claude seat was signed in and when its
-// grant runs out, even for seats signed in before grant dates were recorded.
-func TestClaudeLoginDatesFallBackToCreation(t *testing.T) {
+// The usage listing shows when a Claude seat was signed in and when its
+// grant runs out, from dates recorded at sign-in. A seat with none recorded
+// reads as unknown: CreatedAt is the login file's modification time, which
+// every refresh rewrites, so falling back to it invented a fresh sign-in
+// at each renewal and silenced the expiry warning (live on 24 Dec 2026).
+func TestClaudeLoginDatesUnknownUntilRecorded(t *testing.T) {
 	signedIn := time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC)
-	auth := &coreauth.Auth{ID: "claude-seat.json", Provider: "claude", CreatedAt: signedIn,
+	// A file-backed seat whose file time is newer than its sign-in.
+	auth := &coreauth.Auth{ID: "claude-seat.json", Provider: "claude", CreatedAt: signedIn.Add(30 * 24 * time.Hour),
 		Metadata: map[string]any{"email": "seat@example.com"}}
-	granted, expires, ok := claudeLoginDates(auth)
-	if !ok || !granted.Equal(signedIn) || !expires.Equal(signedIn.Add(28*24*time.Hour)) {
-		t.Fatalf("login dates = (%v, %v, %v), want sign-in and +28 days", granted, expires, ok)
+	if _, _, ok := claudeLoginDates(auth); ok {
+		t.Fatal("login dates reported for a seat with no recorded grant")
 	}
 	h := &Handler{}
+	if entry := h.usageEntry(auth); entry["login_granted_at"] != nil || entry["login_expires_at"] != nil {
+		t.Fatalf("usage entry invents login dates: %#v", entry)
+	}
+	// Once recorded, the grant dates are shown as recorded.
+	auth.Metadata["login_granted_at"] = signedIn.Format(time.RFC3339)
+	auth.Metadata["login_expires_at"] = signedIn.Add(27 * 24 * time.Hour).Format(time.RFC3339)
+	auth.Metadata["refresh_token_expires_in"] = float64(27 * 24 * 3600)
+	granted, expires, ok := claudeLoginDates(auth)
+	if !ok || !granted.Equal(signedIn) || !expires.Equal(signedIn.Add(27*24*time.Hour)) {
+		t.Fatalf("recorded login dates = (%v, %v, %v), want the recorded grant", granted, expires, ok)
+	}
 	entry := h.usageEntry(auth)
 	if entry["login_granted_at"] == nil || entry["login_expires_at"] == nil {
 		t.Fatalf("usage entry has no login dates: %#v", entry)
 	}
-	// A recorded grant with an upstream refresh lifetime wins over the fallback.
-	auth.Metadata["login_granted_at"] = signedIn.Format(time.RFC3339)
-	auth.Metadata["login_expires_at"] = signedIn.Add(27 * 24 * time.Hour).Format(time.RFC3339)
-	auth.Metadata["refresh_token_expires_in"] = float64(27 * 24 * 3600)
-	granted, expires, ok = claudeLoginDates(auth)
-	if !ok || !granted.Equal(signedIn) || !expires.Equal(signedIn.Add(27*24*time.Hour)) {
-		t.Fatalf("recorded login dates = (%v, %v, %v), want the recorded grant", granted, expires, ok)
+	// A lone expiry is reported as-is, without guessing the sign-in.
+	lone := &coreauth.Auth{ID: "claude-lone.json", Provider: "claude", CreatedAt: signedIn.Add(30 * 24 * time.Hour),
+		Metadata: map[string]any{"login_expires_at": signedIn.Add(28 * 24 * time.Hour).Format(time.RFC3339)}}
+	granted, expires, ok = claudeLoginDates(lone)
+	if !ok || !granted.IsZero() || !expires.Equal(signedIn.Add(28*24*time.Hour)) {
+		t.Fatalf("lone expiry dates = (%v, %v, %v), want unknown sign-in and the recorded expiry", granted, expires, ok)
+	}
+	if entry := h.usageEntry(lone); entry["login_granted_at"] != nil || entry["login_expires_at"] == nil {
+		t.Fatalf("lone-expiry entry = %#v, want no granted date and the expiry", entry)
 	}
 	if _, _, ok := claudeLoginDates(&coreauth.Auth{ID: "codex-a.json", Provider: "codex", CreatedAt: signedIn}); ok {
 		t.Fatal("login dates reported for a non-Claude credential")

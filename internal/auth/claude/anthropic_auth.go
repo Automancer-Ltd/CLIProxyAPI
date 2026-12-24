@@ -792,22 +792,19 @@ func (o *ClaudeAuth) UpdateTokenStorage(storage *ClaudeTokenStorage, tokenData *
 	storage.AccessToken = tokenData.AccessToken
 	storage.RefreshToken = tokenData.RefreshToken
 	storage.LastRefresh = time.Now().Format(time.RFC3339)
-	// Keep the original grant dates across refreshes; backfill them once for
-	// credentials stored before grant tracking existed.
+	// Keep the original grant dates across refreshes. A refresh carries
+	// none, so it never invents them: an unknown grant stays unknown
+	// instead of reading as freshly signed in (24 Dec 2026).
 	if tokenData.RefreshTokenExpiresIn > 0 {
 		storage.RefreshTokenExpiresIn = tokenData.RefreshTokenExpiresIn
 	}
-	if storage.LoginGrantedAt == "" {
-		granted := tokenData.LoginGrantedAt
-		if granted == "" {
-			granted = time.Now().Format(time.RFC3339)
-		}
-		storage.LoginGrantedAt = granted
+	if storage.LoginGrantedAt == "" && tokenData.LoginGrantedAt != "" {
+		storage.LoginGrantedAt = tokenData.LoginGrantedAt
 	}
 	if storage.LoginExpiresAt == "" {
 		if tokenData.LoginExpiresAt != "" {
 			storage.LoginExpiresAt = tokenData.LoginExpiresAt
-		} else if parsed, err := time.Parse(time.RFC3339, storage.LoginGrantedAt); err == nil {
+		} else if parsed, err := time.Parse(time.RFC3339, storage.LoginGrantedAt); err == nil && !parsed.IsZero() {
 			if tokenData.RefreshTokenExpiresIn > 0 {
 				storage.LoginExpiresAt = parsed.Add(time.Duration(tokenData.RefreshTokenExpiresIn) * time.Second).Format(time.RFC3339)
 			} else {

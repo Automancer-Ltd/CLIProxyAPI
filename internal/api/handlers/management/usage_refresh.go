@@ -234,8 +234,10 @@ func (h *Handler) refreshUsage(ctx context.Context, now time.Time) {
 // claudeLoginDates returns when a Claude login was granted and when its
 // refresh grant stops working. Refreshing does not extend the grant, so the
 // expiry is fixed at sign-in (28 days by default, or the lifetime Anthropic
-// reported in refresh_token_expires_in). Older credentials carry no grant
-// dates, so the record's creation time stands in for the sign-in.
+// reported in refresh_token_expires_in). Only dates recorded at sign-in
+// count: CreatedAt is the login file's modification time, which every
+// refresh rewrites, so using it invented a fresh grant on each renewal
+// (24 Dec 2026). Unknown when no grant date is recorded.
 func claudeLoginDates(auth *coreauth.Auth) (granted, expires time.Time, ok bool) {
 	if auth == nil || !strings.EqualFold(strings.TrimSpace(auth.Provider), "claude") {
 		return time.Time{}, time.Time{}, false
@@ -249,9 +251,6 @@ func claudeLoginDates(auth *coreauth.Auth) (granted, expires time.Time, ok bool)
 		return parsed
 	}
 	granted = parse("login_granted_at")
-	if granted.IsZero() && !auth.CreatedAt.IsZero() {
-		granted = auth.CreatedAt
-	}
 	expires = parse("login_expires_at")
 	if expires.IsZero() && !granted.IsZero() {
 		if lifetime, okLifetime := auth.Metadata["refresh_token_expires_in"]; okLifetime {
@@ -265,12 +264,11 @@ func claudeLoginDates(auth *coreauth.Auth) (granted, expires time.Time, ok bool)
 			expires = granted.Add(28 * 24 * time.Hour)
 		}
 	}
-	if granted.IsZero() && !expires.IsZero() {
-		granted = expires.Add(-28 * 24 * time.Hour)
-	}
 	if granted.IsZero() && expires.IsZero() {
 		return time.Time{}, time.Time{}, false
 	}
+	// A lone expiry is reported as-is; the granted time stays unknown
+	// rather than being guessed from an assumed lifetime.
 	return granted, expires, true
 }
 
@@ -540,8 +538,12 @@ func (h *Handler) usageEntry(auth *coreauth.Auth) gin.H {
 		entry["banked_resets"] = record.BankedResets
 	}
 	if granted, expires, ok := claudeLoginDates(auth); ok {
-		entry["login_granted_at"] = granted.UTC()
-		entry["login_expires_at"] = expires.UTC()
+		if !granted.IsZero() {
+			entry["login_granted_at"] = granted.UTC()
+		}
+		if !expires.IsZero() {
+			entry["login_expires_at"] = expires.UTC()
+		}
 	}
 	return entry
 }
