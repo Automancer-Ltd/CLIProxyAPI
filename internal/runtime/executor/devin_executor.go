@@ -608,6 +608,17 @@ func (e *DevinExecutor) prepareDevinHTTPRequest(ctx context.Context, auth *clipr
 
 	chatModelUID := helps.ResolveDevinChatModelUID(req.Model, thinkingLevel, budgetTokens)
 
+	// Devin's Gemini backend rejects array "type" keywords in tool schemas
+	// (Gemini 4 Neon and Helium answered 400 invalid_argument for omp's grep
+	// tool, whose "skip" property declares ["number","null"]). Rewrite them
+	// for Gemini-family models only, before the payload rules below, so user
+	// payload config stays the last step (AGENTS.md).
+	if helps.IsDevinGeminiModel(req.Model) {
+		for i := range tools {
+			tools[i].Parameters = helps.NormalizeDevinGeminiToolParameters(tools[i].Parameters)
+		}
+	}
+
 	helps.RestoreDevinToolCallIDs(prompts)
 	matcher := e.getSensitiveWordMatcher()
 
