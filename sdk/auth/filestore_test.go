@@ -644,6 +644,9 @@ func TestFileTokenStoreSaveAppendsJSONSuffixWhenFileNameMissingOrWithoutExt(t *t
 		authID       string
 		fileName     string
 		wantFileName string
+		// A login saved under a subfolder is written and deletable by id,
+		// but List loads only top-level files (t44809), like the watcher.
+		notListed bool
 	}{
 		{
 			name:         "empty filename falls back to id with json suffix",
@@ -662,6 +665,7 @@ func TestFileTokenStoreSaveAppendsJSONSuffixWhenFileNameMissingOrWithoutExt(t *t
 			authID:       filepath.Join("team", "step-4dfe33e3"),
 			fileName:     "",
 			wantFileName: filepath.Join("team", "step-4dfe33e3.json"),
+			notListed:    true,
 		},
 	}
 
@@ -702,7 +706,11 @@ func TestFileTokenStoreSaveAppendsJSONSuffixWhenFileNameMissingOrWithoutExt(t *t
 			if errList != nil {
 				t.Fatalf("List() error = %v", errList)
 			}
-			if len(listed) != 1 || listed[0].FileName != tt.wantFileName {
+			if tt.notListed {
+				if len(listed) != 0 {
+					t.Fatalf("List() = %#v, want no subfolder records", listed)
+				}
+			} else if len(listed) != 1 || listed[0].FileName != tt.wantFileName {
 				t.Fatalf("List() = %#v, want 1 record with FileName=%q", listed, tt.wantFileName)
 			}
 			if errDel := store.Delete(context.Background(), tt.authID); errDel != nil {
