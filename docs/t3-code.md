@@ -64,6 +64,17 @@ Never restart T3 or modify a live Claude/Codex instance while sessions are runni
 (`mbp`), match the `t3` binary version to the running `t3 serve` process under
 `~/.t3/runtime/versions/<ver>/t3` to avoid `ServerOwnsDatabaseError`.
 
+The built-in `codex` instance (where it is enabled, as on omarchy and mbp) resolves
+`codex` from the T3 server's PATH, so that PATH's first `codex` must be the hub
+launcher (`~/.local/bin/codex`, which loads `HUB_ACCESS_KEY` from
+`~/.config/estate-hub/env`); otherwise Codex fails with `Missing environment
+variable: HUB_ACCESS_KEY`. On omarchy the T3 service PATH puts mise's
+`command-wrappers/bin` first, so that wrapper is a symlink to
+`~/.local/bin/codex-hub-launcher`. On mbp `~/.local/bin/codex` is a symlink to
+`codex-hub-launcher` in the same directory, whose real-codex search ends with
+`~/.codex/packages/standalone/current/bin/codex`. mise's auto-update can recreate
+the omarchy wrapper; check `readlink` after a mise update (t44831).
+
 ## Instances
 
 | Instance id | Name in T3 | Status | Notes |
