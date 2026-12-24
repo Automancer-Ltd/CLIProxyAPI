@@ -644,6 +644,9 @@ func TestFileTokenStoreSaveAppendsJSONSuffixWhenFileNameMissingOrWithoutExt(t *t
 		authID       string
 		fileName     string
 		wantFileName string
+		// A login saved under a subfolder is written and deletable by id,
+		// but List loads only top-level files (t44809), like the watcher.
+		notListed bool
 	}{
 		{
 			name:         "empty filename falls back to id with json suffix",
@@ -662,6 +665,7 @@ func TestFileTokenStoreSaveAppendsJSONSuffixWhenFileNameMissingOrWithoutExt(t *t
 			authID:       filepath.Join("team", "step-4dfe33e3"),
 			fileName:     "",
 			wantFileName: filepath.Join("team", "step-4dfe33e3.json"),
+			notListed:    true,
 		},
 	}
 
@@ -702,7 +706,11 @@ func TestFileTokenStoreSaveAppendsJSONSuffixWhenFileNameMissingOrWithoutExt(t *t
 			if errList != nil {
 				t.Fatalf("List() error = %v", errList)
 			}
-			if len(listed) != 1 || listed[0].FileName != tt.wantFileName {
+			if tt.notListed {
+				if len(listed) != 0 {
+					t.Fatalf("List() = %#v, want no subfolder records", listed)
+				}
+			} else if len(listed) != 1 || listed[0].FileName != tt.wantFileName {
 				t.Fatalf("List() = %#v, want 1 record with FileName=%q", listed, tt.wantFileName)
 			}
 			if errDel := store.Delete(context.Background(), tt.authID); errDel != nil {
@@ -809,6 +817,41 @@ func TestFileTokenStoreLegacyExtensionlessMigrationAndExactDelete(t *testing.T) 
 			t.Fatalf("saved absolute json file %q should be deleted, stat err = %v", wantPath, errStat)
 		}
 	})
+}
+
+func TestFileTokenStoreListIgnoresSubfolderCopies(t *testing.T) {
+	baseDir := t.TempDir()
+	login := []byte(`{"type":"claude","access_token":"tok","email":"seat@example.com"}`)
+	if errWrite := os.WriteFile(filepath.Join(baseDir, "claude-seat.json"), login, 0o600); errWrite != nil {
+		t.Fatalf("write top-level auth file: %v", errWrite)
+	}
+	backupDir := filepath.Join(baseDir, "pre-edit-backup")
+	if errMkdir := os.MkdirAll(backupDir, 0o700); errMkdir != nil {
+		t.Fatalf("create backup subfolder: %v", errMkdir)
+	}
+	if errWrite := os.WriteFile(filepath.Join(backupDir, "claude-seat.json"), login, 0o600); errWrite != nil {
+		t.Fatalf("write subfolder copy: %v", errWrite)
+	}
+	deepDir := filepath.Join(backupDir, "nested")
+	if errMkdir := os.MkdirAll(deepDir, 0o700); errMkdir != nil {
+		t.Fatalf("create nested subfolder: %v", errMkdir)
+	}
+	if errWrite := os.WriteFile(filepath.Join(deepDir, "claude-other.json"), []byte(`{"type":"claude","access_token":"tok2"}`), 0o600); errWrite != nil {
+		t.Fatalf("write deeply nested copy: %v", errWrite)
+	}
+
+	store := NewFileTokenStore()
+	store.SetBaseDir(baseDir)
+	auths, errList := store.List(context.Background())
+	if errList != nil {
+		t.Fatalf("List() error = %v", errList)
+	}
+	if len(auths) != 1 {
+		t.Fatalf("List() returned %d auths, want only the top-level login", len(auths))
+	}
+	if auths[0].ID != "claude-seat.json" {
+		t.Fatalf("List() loaded %q, want claude-seat.json", auths[0].ID)
+	}
 }
 
 func TestFileStorePluginPrefixPatch(t *testing.T) {
