@@ -39,8 +39,9 @@ python3 <ops checkout>/scripts/hub-release-run.py <full commit> \
   --instruction-at <ISO time of the original instruction> --instruction-ref "<where it is>"
 ```
 
-It builds both candidates, stages them, swaps m6, auto-bee and auto-vps together, records the release clock, runs
-every after-live check including estate-watch, and releases its lease. Its exit codes, `--check` and the by-hand
+It opens the release clock before any other work, builds both candidates, stages them, swaps m6, auto-bee and
+auto-vps together, runs every after-live check including estate-watch, and releases its lease. Don't start the clock
+yourself: a clock already open on the route is joined, not replaced. Its exit codes, `--check` and the by-hand
 procedure are in
 [hub-journal-release.md](https://github.com/Automancer-Ltd/automancer-ops/blob/main/docs/hub-journal-release.md).
 Do not swap the binary by hand: a live, primary-only swap is refused by `hub-apply.py`, because a standby could then
