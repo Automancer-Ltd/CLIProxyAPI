@@ -29,7 +29,9 @@ func refreshClaudeExchange(td *claudeauth.ClaudeTokenData) func(context.Context,
 }
 
 // Refreshing must not reset the grant date: the seat keeps its original
-// sign-in and expiry, and backfills them from the record's creation time.
+// sign-in and expiry. A seat with none recorded stays unknown; the record's
+// creation time is the login file's modification time, rewritten by every
+// refresh, so it must never stand in for the sign-in.
 func TestRefreshClaudePreservesLoginGrantDates(t *testing.T) {
 	auth := refreshClaudeFixtureAuth()
 	updated, err := RefreshClaude(context.Background(), nil, auth, nil, refreshClaudeExchange(&claudeauth.ClaudeTokenData{
@@ -39,11 +41,11 @@ func TestRefreshClaudePreservesLoginGrantDates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RefreshClaude() error = %v", err)
 	}
-	if got := updated.Metadata["login_granted_at"]; got != "2026-11-24T09:00:00Z" {
-		t.Fatalf("login_granted_at = %v, want the 24 Nov sign-in", got)
+	if got, _ := updated.Metadata["login_granted_at"].(string); got != "" {
+		t.Fatalf("login_granted_at = %v, want none recorded: a refresh invents no sign-in", got)
 	}
-	if got := updated.Metadata["login_expires_at"]; got != "2026-12-22T09:00:00Z" {
-		t.Fatalf("login_expires_at = %v, want 28 days after the sign-in", got)
+	if got, _ := updated.Metadata["login_expires_at"].(string); got != "" {
+		t.Fatalf("login_expires_at = %v, want none recorded: a refresh invents no expiry", got)
 	}
 	if updated.Metadata["access_token"] != "new-access" {
 		t.Fatalf("refresh did not rotate the access token: %v", updated.Metadata["access_token"])
@@ -58,17 +60,36 @@ func TestRefreshClaudePreservesLoginGrantDates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second RefreshClaude() error = %v", err)
 	}
-	if got := updated2.Metadata["login_granted_at"]; got != "2026-11-24T09:00:00Z" {
-		t.Fatalf("second refresh moved login_granted_at to %v", got)
+	if got, _ := updated2.Metadata["login_granted_at"].(string); got != "" {
+		t.Fatalf("second refresh invented login_granted_at = %v", got)
 	}
-	if got := updated2.Metadata["login_expires_at"]; got != "2026-12-22T09:00:00Z" {
-		t.Fatalf("second refresh moved login_expires_at to %v", got)
+	if got, _ := updated2.Metadata["login_expires_at"].(string); got != "" {
+		t.Fatalf("second refresh invented login_expires_at = %v", got)
+	}
+
+	// Recorded grant dates survive every later refresh untouched.
+	recorded := refreshClaudeFixtureAuth()
+	recorded.Metadata["login_granted_at"] = "2026-11-24T09:00:00Z"
+	recorded.Metadata["login_expires_at"] = "2026-12-22T09:00:00Z"
+	kept, err := RefreshClaude(context.Background(), nil, recorded, nil, refreshClaudeExchange(&claudeauth.ClaudeTokenData{
+		AccessToken: "newer-access", RefreshToken: "newer-refresh",
+		Expire:                time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC).Format(time.RFC3339),
+		RefreshTokenExpiresIn: 2419200,
+	}))
+	if err != nil {
+		t.Fatalf("RefreshClaude() error = %v", err)
+	}
+	if got := kept.Metadata["login_granted_at"]; got != "2026-11-24T09:00:00Z" {
+		t.Fatalf("refresh moved login_granted_at to %v", got)
+	}
+	if got := kept.Metadata["login_expires_at"]; got != "2026-12-22T09:00:00Z" {
+		t.Fatalf("refresh moved login_expires_at to %v", got)
 	}
 }
 
 // A fresh login with an upstream refresh lifetime dates the expiry from the
 // grant, not from now.
-func TestRefreshClaudeBackfillsGrantFromRefreshLifetime(t *testing.T) {
+func TestRefreshClaudeRecordsGrantFromFreshLogin(t *testing.T) {
 	auth := &cliproxyauth.Auth{
 		ID:       "claude-fresh.json",
 		Provider: "claude",
