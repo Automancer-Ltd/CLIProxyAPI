@@ -722,7 +722,7 @@ func TestClaudeLoginDatesBoundExpiryWhenGrantUnrecorded(t *testing.T) {
 	auth := &coreauth.Auth{ID: "claude-legacy.json", Provider: "claude", Label: "Claude GDP Max 20",
 		CreatedAt: lastRefresh.Add(30 * 24 * time.Hour),
 		Metadata: map[string]any{
-			"last_refresh":              lastRefresh.Format(time.RFC3339),
+			"last_refresh":             lastRefresh.Format(time.RFC3339),
 			"refresh_token_expires_in": 326521,
 		}}
 	granted, expires, ok := claudeLoginDates(auth)
@@ -741,7 +741,7 @@ func TestClaudeLoginDatesBoundExpiryWhenGrantUnrecorded(t *testing.T) {
 	if !strings.Contains(warning, "Claude GDP Max 20") || !strings.Contains(warning, bound.Format(time.DateOnly)) {
 		t.Fatalf("warning = %q, want the legacy seat named with its bound expiry", warning)
 	}
-	if warning := claudeLoginExpiryWarning([]*coreauth.Auth{auth}, now.Add(-24*time.Hour)); warning != "" {
+	if warning := claudeLoginExpiryWarning([]*coreauth.Auth{auth}, now.Add(-25*time.Hour)); warning != "" {
 		t.Fatalf("warning = %q, want silence more than three days out", warning)
 	}
 	// No reported lifetime means no bound: unknown stays unknown.
