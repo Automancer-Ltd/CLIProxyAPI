@@ -35,14 +35,16 @@ permission-denial fixtures even for a non-root user. Run the tests with that cap
 Release the merged `main` commit with one command from the automancer-ops repository (t44609):
 
 ```bash
-python3 <ops checkout>/scripts/hub-release-run.py <full commit> \
-  --instruction-at <ISO time of the original instruction> --instruction-ref "<where it is>"
+python3 <ops checkout>/scripts/hub-release-run.py <full commit>
 ```
 
 It opens the release clock before any other work, builds both candidates, stages them, swaps m6, auto-bee and
-auto-vps together, runs every after-live check including estate-watch, and releases its lease. Don't start the clock
-yourself: a clock already open on the route is joined, not replaced. Its exit codes, `--check` and the by-hand
-procedure are in
+auto-vps together, runs every after-live check including estate-watch, and releases its lease. The clock starts when
+the command runs. A code task's creation time is not a release instruction, so do not pass it: coding and CI before
+the command are outside the ten minutes. Pass `--instruction-at` and `--instruction-ref` together only when a genuine
+earlier release instruction (a ship order, a window opening, or the merge when the merge itself is the release) is
+what this command carries out. Don't start the clock yourself: a clock already open on the route is joined, not
+replaced. Its exit codes, `--check` and the by-hand procedure are in
 [hub-journal-release.md](https://github.com/Automancer-Ltd/automancer-ops/blob/main/docs/hub-journal-release.md).
 Do not swap the binary by hand: a live, primary-only swap is refused by `hub-apply.py`, because a standby could then
 refresh a Codex grant whose outcome the old binary left unknown.
