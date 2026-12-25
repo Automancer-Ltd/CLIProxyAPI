@@ -290,13 +290,13 @@ type AntigravityCloudCodeProbeRequest = antigravity.CloudCodeProbeRequest
 
 // AntigravityModelProbeRequest configures a single-shot fetchAvailableModels probe.
 type AntigravityModelProbeRequest struct {
-	HTTPClient         *http.Client
-	BaseURLs           []string
-	ProxyURL           string
-	AccessToken        string
-	ProjectID          string
-	UserAgent          string
-	TransportDecorator func(http.RoundTripper) http.RoundTripper
+	HTTPClient   *http.Client
+	BaseURLs     []string
+	ProxyURL     string
+	AccessToken  string
+	ProjectID    string
+	UserAgent    string
+	AccountTrack string
 }
 
 // NewRequest creates the catalog POST without sending it. The caller controls
@@ -312,7 +312,7 @@ func (req AntigravityModelProbeRequest) NewRequest(ctx context.Context) (*http.R
 	if baseURL == "" {
 		return nil, errors.New("antigravity: missing model endpoint")
 	}
-	probe := AntigravityCloudCodeProbeRequest{AccessToken: req.AccessToken, ProjectID: req.ProjectID, UserAgent: req.UserAgent}
+	probe := AntigravityCloudCodeProbeRequest{AccessToken: req.AccessToken, ProjectID: req.ProjectID, UserAgent: req.UserAgent, AccountTrack: req.AccountTrack}
 	return probe.NewRequest(ctx, AntigravityModelsPath, baseURL+AntigravityModelsPath)
 }
 
@@ -344,10 +344,6 @@ func FetchAntigravityAvailableModels(ctx context.Context, req AntigravityModelPr
 			client.Transport = transport
 			defer transport.CloseIdleConnections()
 		}
-	}
-
-	if req.TransportDecorator != nil {
-		client.Transport = req.TransportDecorator(client.Transport)
 	}
 
 	resp, errDo := client.Do(httpReq)

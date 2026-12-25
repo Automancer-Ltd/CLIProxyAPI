@@ -47,6 +47,13 @@ func codexUseSIWC(auth *cliproxyauth.Auth) bool {
 	return enabled
 }
 
+func (e *CodexExecutor) withCodexExtraUserAgents(ctx context.Context) context.Context {
+	if e == nil || e.cfg == nil {
+		return ctx
+	}
+	return cliproxyauth.WithCodexExtraUserAgentsIfUnset(ctx, e.cfg.Client.Codex.ExtraUserAgents)
+}
+
 func codexUseSIWCForRequest(ctx context.Context, auth *cliproxyauth.Auth, clientHeaders ...http.Header) bool {
 	return cliproxyauth.IsCodexUseSIWCForRequest(ctx, auth, clientHeaders...)
 }
@@ -152,9 +159,6 @@ func resolveCodexAuthDiskPath(cfg *config.Config, auth *cliproxyauth.Auth) (stri
 }
 
 func (e *CodexExecutor) Refresh(ctx context.Context, auth *cliproxyauth.Auth) (*cliproxyauth.Auth, error) {
-	if refreshed, handled, err := cliproxyauth.RunHubRefresh(ctx, auth, e.Refresh); handled {
-		return refreshed, err
-	}
 	log.Debugf("codex executor: refresh called")
 	var cfg *config.Config
 	if e != nil {
@@ -168,12 +172,6 @@ func (e *CodexExecutor) Refresh(ctx context.Context, auth *cliproxyauth.Auth) (*
 		return nil, statusErr{code: 500, msg: "codex executor: auth is nil"}
 	}
 
-	if auth.HubAuthority != nil {
-		if siwc, ok := auth.Metadata["siwc"].(map[string]any); ok && len(siwc) > 0 {
-			return nil, fmt.Errorf("hub Codex SIWC mode is not enrolled")
-		}
-		return e.refreshLocked(ctx, auth, "", false)
-	}
 	diskPath, errPath := resolveCodexAuthDiskPath(cfg, auth)
 	if errPath != nil {
 		return nil, errPath

@@ -26,7 +26,7 @@ go build -o test-output ./cmd/server && rm test-output # Verify compile (REQUIRE
 - `.env` is auto-loaded from the working directory
 - Auth material defaults under `auths/`
 - Storage backends: file-based default; optional Postgres/git/object store (`PGSTORE_*`, `GITSTORE_*`, `OBJECTSTORE_*`)
-- Opt-in shared hub authority: [contract, mode coverage, installation and rollback](docs/plans/hub-credential-authority.md). Run the documented read-only `hub-preflight` before activation. Native-file failover and the one-shot shared export follow [the ops runbook](https://github.com/Automancer-Ltd/automancer-ops/blob/main/docs/hub-failover.md). Shared snapshots are not a safe rollback after native refresh tokens rotate.
+- Native-file failover follows [the ops runbook](https://github.com/Automancer-Ltd/automancer-ops/blob/main/docs/hub-failover.md). The shared hub authority was removed on 25 Dec 2026 (t44897).
 
 ## Architecture
 - `cmd/server/` — Server entrypoint
@@ -46,6 +46,10 @@ go build -o test-output ./cmd/server && rm test-output # Verify compile (REQUIRE
 - `internal/tui/` — Bubbletea terminal UI (`--tui`, `--standalone`)
 - `sdk/cliproxy/` — Embeddable SDK entry (service/builder/watchers/pipeline)
 - `test/` — Cross-module integration tests
+
+## Shared Credential Logic
+- Implement shared credential rules once in CLIProxyAPI and expose them through its public SDK. CLIProxyAPIHome must call the SDK directly and keep only project-specific logic, such as persistence and cluster scheduling.
+- Verify that CLIProxyAPIHome inherits compatible rule changes for existing providers by updating only the CLIProxyAPI dependency in `go.mod`.
 
 ## Code Conventions
 - Keep changes small and simple (KISS)

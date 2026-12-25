@@ -480,7 +480,9 @@ func TestEstateDevinCatalog(t *testing.T) {
 	// reaches them (estate/README.md): the "Lightning" ones after SWE-2.1, and on 15 Dec 2026
 	// GPT-6.3 Astra, Ergo 1.0 and SWE-2.1 Priority (all priced in `devin models list`).
 	paidOmitted := map[string]bool{"swe-2-1-lightning": true, "swe-2-flash-lightning": true, "nemotron-3-5-lightning": true,
-		"gpt-6-3-astra": true, "ergo-1-0": true, "swe-2-1-priority": true}
+		"gpt-6-3-astra": true, "ergo-1-0": true, "swe-2-1-priority": true,
+		// 25 Dec 2026: Opus 5.6 (High cost), Sonnet 5.6 (Med) and DeepSeek V4.1 Flash 1214 (Low) are priced too.
+		"claude-opus-5-6": true, "claude-sonnet-5-6": true, "deepseek-v4-1-flash-1214": true}
 	for _, m := range embedded {
 		if byID[m.ID] == nil && !paidOmitted[m.ID] {
 			t.Errorf("estate catalog drops embedded model %q", m.ID)

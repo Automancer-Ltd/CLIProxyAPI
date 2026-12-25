@@ -164,6 +164,22 @@ func TestConfigKeysHiddenFromRemoteReads(t *testing.T) {
 	}
 }
 
+// Upstream's raw config read (f31bdc4f4) bypasses the parsed config the redaction works from.
+func TestRawConfigFileStaysOnTheHub(t *testing.T) {
+	hub := newHiddenKeyHub(t)
+	for _, raw := range []string{"true", "1", "TRUE"} {
+		target := "/v8/management/config.yaml?raw=" + raw
+		if rec := hub.do(http.MethodGet, target, "", false); rec.Code != http.StatusForbidden {
+			t.Fatalf("remote GET %s = %d, want 403", target, rec.Code)
+		} else {
+			assertNoHiddenKeys(t, target, rec.Body.String())
+		}
+		if rec := hub.do(http.MethodGet, target, "", true); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), testHiddenProviderKey) {
+			t.Fatalf("local GET %s = %d %s", target, rec.Code, rec.Body.String())
+		}
+	}
+}
+
 func TestConfigKeyPlaceholdersRoundTrip(t *testing.T) {
 	hub := newHiddenKeyHub(t)
 

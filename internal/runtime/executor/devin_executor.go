@@ -142,9 +142,6 @@ func (e *DevinExecutor) HttpRequest(ctx context.Context, auth *cliproxyauth.Auth
 
 // Refresh updates Devin user status, plan, and quota signals.
 func (e *DevinExecutor) Refresh(ctx context.Context, auth *cliproxyauth.Auth) (*cliproxyauth.Auth, error) {
-	if refreshed, handled, err := cliproxyauth.RunHubRefresh(ctx, auth, e.Refresh); handled {
-		return refreshed, err
-	}
 	if auth == nil {
 		return nil, errors.New("devin executor: auth is nil")
 	}
@@ -606,7 +603,7 @@ func (e *DevinExecutor) prepareDevinHTTPRequest(ctx context.Context, auth *clipr
 		}
 	}
 
-	chatModelUID := helps.ResolveDevinChatModelUID(req.Model, thinkingLevel, budgetTokens)
+	chatModelUID := helps.ResolveDevinChatModelUIDContext(ctx, req.Model, thinkingLevel, budgetTokens)
 
 	// Devin's Gemini backend rejects array "type" keywords in tool schemas
 	// (Gemini 4 Neon and Helium answered 400 invalid_argument for omp's grep

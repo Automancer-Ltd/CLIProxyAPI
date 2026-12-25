@@ -12,7 +12,6 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/api"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/home"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/homeplugins"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/hubauth"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/pluginhost"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/watcher"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/wsrelay"
@@ -21,6 +20,7 @@ import (
 	sdkAuth "github.com/router-for-me/CLIProxyAPI/v8/sdk/auth"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executionregistry"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
 	sdkpluginstore "github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginstore"
 )
@@ -29,9 +29,6 @@ import (
 // It manages the complete lifecycle including authentication, file watching, HTTP server,
 // and integration with various AI service providers.
 type Service struct {
-	hubCoordinator *hubauth.Coordinator
-	hubStore       *hubauth.Store
-	hubDone        chan struct{}
 	// cfg holds the current application configuration.
 	cfg *config.Config
 
@@ -140,6 +137,17 @@ type Service struct {
 
 	// shutdownCleanupStarted records whether one-time shutdown teardown has begun.
 	shutdownCleanupStarted atomic.Bool
+
+	// usageManager optionally overrides usage.DefaultManager() for isolated testing.
+	usageManager *usage.Manager
+
+	// usageDrainTimeout bounds waiting for queued usage records to drain during Shutdown.
+	// Zero or negative values fall back to defaultUsageDrainTimeout.
+	usageDrainTimeout time.Duration
+
+	// usageDrainWaitHook, if set by tests, runs after stopping the usage manager
+	// and before waiting for queued usage records to finish draining.
+	usageDrainWaitHook func()
 
 	// wsGateway manages websocket Gemini providers.
 	wsGateway *wsrelay.Manager

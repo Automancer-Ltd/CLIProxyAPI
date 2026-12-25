@@ -28,3 +28,7 @@ Gemini Helium uses the upstream `gemini-helium` id, not an alias to Hydrogen.
   `swe-2-1-priority`. `devin models list` on m6 prices all three (High, Low and Med cost: $8/$40, $1/$3 and
   $0.50/$2.50 per million input/output tokens), so they stay out of this file like the Lightning variants;
   `TestEstateDevinCatalog` lists them. Adding one is a spending decision for Waseem.
+- 25 Dec 2026 (t44897 upstream sync): refreshed to upstream's catalog, whose output limits and thinking levels now come
+  from Devin's own model list. `devin models list` on m6 gives the same limits, so the old flat 64,000 cap is gone; `swe-2-1`
+  stays text-only here. New upstream entries `claude-opus-5-6`, `claude-sonnet-5-6` and `deepseek-v4-1-flash-1214`
+  are priced, so they stay out.

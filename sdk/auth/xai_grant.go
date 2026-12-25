@@ -15,9 +15,6 @@ import (
 
 // RefreshXAI rotates an xAI grant using its discovered token endpoint.
 func RefreshXAI(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth, client *http.Client) (*cliproxyauth.Auth, error) {
-	if err := cliproxyauth.HubRefreshAllowed(ctx, auth); err != nil {
-		return nil, err
-	}
 	refreshToken := grantString(auth.Metadata, "refresh_token")
 	if refreshToken == "" {
 		return auth, nil
@@ -28,9 +25,7 @@ func RefreshXAI(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth
 		svc.SetHTTPClient(client)
 	}
 	td, err := svc.RefreshTokens(ctx, refreshToken, tokenEndpoint)
-	// A failed refresh can still return a rotated refresh_token (a partial receipt).
-	// Keep it and return the error with the record, so the old grant is never reused.
-	if err != nil && td == nil {
+	if err != nil {
 		return nil, err
 	}
 	if auth.Metadata == nil {
@@ -38,9 +33,7 @@ func RefreshXAI(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth
 	}
 	auth.Metadata["type"] = "xai"
 	auth.Metadata["auth_kind"] = "oauth"
-	if td.AccessToken != "" {
-		auth.Metadata["access_token"] = td.AccessToken
-	}
+	auth.Metadata["access_token"] = td.AccessToken
 	if td.RefreshToken != "" {
 		auth.Metadata["refresh_token"] = td.RefreshToken
 	}
@@ -76,7 +69,7 @@ func RefreshXAI(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth
 	if strings.TrimSpace(auth.Attributes["base_url"]) == "" {
 		auth.Attributes["base_url"] = xaiauth.DefaultAPIBaseURL
 	}
-	return auth, err
+	return auth, nil
 }
 
 func grantString(meta map[string]any, key string) string {

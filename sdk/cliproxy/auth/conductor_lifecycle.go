@@ -293,6 +293,7 @@ func (m *Manager) registerLocked(ctx context.Context, auth *Auth, releaseMutatio
 		auth.CopilotCatalog = nil
 	}
 	auth.RegistrationEpoch = m.authEpochs[auth.ID]
+	resetAuthExecutionSeqWatermarks(auth)
 	auth.antigravitySuppressionOwner = m.AntigravitySuppressionOwnerID()
 	if strings.EqualFold(auth.Provider, "antigravity") {
 		auth.antigravityEnumRegistrationID = newAntigravityEnumRegistrationID()
@@ -310,10 +311,6 @@ func (m *Manager) registerLocked(ctx context.Context, auth *Auth, releaseMutatio
 	// Persist failures stay non-fatal, but must not be silent: a restart would
 	// lose the credential that only exists in memory.
 	if errPersist := m.persistLocked(ctx, auth); errPersist != nil {
-		if _, shared := m.store.(HubAuthority); shared {
-			m.mu.Unlock()
-			return nil, errPersist
-		}
 		log.WithFields(log.Fields{"auth_id": auth.ID, "credential": auth.ID, "provider": auth.Provider}).Warnf("failed to persist registered auth %s (%s): %v", auth.Provider, auth.ID, errPersist)
 	}
 	if m.authEpochs[auth.ID] != auth.RegistrationEpoch {
@@ -329,6 +326,9 @@ func (m *Manager) registerLocked(ctx context.Context, auth *Auth, releaseMutatio
 	auth.ClearFileSnapshot()
 	authClone := auth.Clone()
 	m.auths[auth.ID] = authClone
+	if m.deferredRefreshLog != nil {
+		delete(m.deferredRefreshLog, auth.ID)
+	}
 	m.notifyAuthChangeLocked(auth.ID)
 	// Snapshot before unlocking: MarkResult mutates the published auth in place.
 	var schedulerSnapshot *Auth
@@ -566,18 +566,6 @@ func (m *Manager) updateInternalLockedWithOptions(ctx context.Context, base, aut
 			if merged.Disabled || merged.Status == StatusDisabled {
 				merged.RefreshFailures = auth.RefreshFailures
 			}
-			if auth.HubAuthority != nil {
-				merged.HubAuthority = auth.HubAuthority
-				merged.HubAccountID = auth.HubAccountID
-				merged.HubGeneration = auth.HubGeneration
-				merged.HubBaseline = auth.HubBaseline
-				merged.Metadata = auth.Metadata
-				merged.Attributes = auth.Attributes
-				merged.Disabled = auth.Disabled
-				merged.Label = auth.Label
-				merged.Prefix = auth.Prefix
-				merged.ProxyURL = auth.ProxyURL
-			}
 			auth = merged
 			NormalizeCredentialMetadata(auth.Metadata)
 		}
@@ -651,6 +639,7 @@ func (m *Manager) updateInternalLockedWithOptions(ctx context.Context, base, aut
 	}
 	cooldownStateChanged := false
 	now := time.Now()
+	preserveAuthRecoveryWatermarks(auth, existing)
 	if !existing.Disabled && existing.Status != StatusDisabled && !auth.Disabled && auth.Status != StatusDisabled {
 		if isFileSnapshot {
 			auth.ModelStates = cloneModelStates(existing.ModelStates)
@@ -714,7 +703,14 @@ func (m *Manager) updateInternalLockedWithOptions(ctx context.Context, base, aut
 					if reconcileAuthGrantCooldownAfterRefresh(auth, existing, preserveNonAuth, now) {
 						clearedAuthGrantRetry = true
 						cooldownStateChanged = true
+						if seq := m.currentExecutionSeq(); seq > auth.availabilityRecoveredSeq {
+							auth.availabilityRecoveredSeq = seq
+						}
 					} else if !auth.Quota.NextRecoverAt.After(now) && auth.Unavailable && !auth.NextRetryAfter.After(now) && !auth.credentialRetryAfter.After(now) && !effectiveAuthForceUntil(auth).After(now) {
+						hadExpiredDeadline := !auth.Quota.NextRecoverAt.IsZero() || !auth.NextRetryAfter.IsZero() || !auth.credentialRetryAfter.IsZero() || !auth.forceCooldownUntil.IsZero()
+						if hadExpiredDeadline {
+							promoteExpiredAuthCooldownWatermarks(auth, now)
+						}
 						auth.Unavailable = false
 						auth.NextRetryAfter = time.Time{}
 						auth.cooldownRecordedSeq = 0
@@ -729,6 +725,11 @@ func (m *Manager) updateInternalLockedWithOptions(ctx context.Context, base, aut
 						auth.LastError = nil
 						auth.StatusMessage = ""
 						auth.Status = StatusActive
+						if !hadExpiredDeadline {
+							if seq := m.currentExecutionSeq(); seq > auth.availabilityRecoveredSeq {
+								auth.availabilityRecoveredSeq = seq
+							}
+						}
 						cooldownStateChanged = true
 					}
 				}
@@ -736,6 +737,13 @@ func (m *Manager) updateInternalLockedWithOptions(ctx context.Context, base, aut
 					resumed := clearUnauthorizedModelStates(auth, now)
 					if len(resumed) > 0 {
 						cooldownStateChanged = true
+						if seq := m.currentExecutionSeq(); seq > 0 {
+							for _, model := range resumed {
+								if state := auth.ModelStates[model]; state != nil && seq > state.availabilityRecoveredSeq {
+									state.availabilityRecoveredSeq = seq
+								}
+							}
+						}
 					}
 				} else if auth.RequiresSignIn && !auth.HasValidAccessToken(now) {
 					auth.Unavailable = true
@@ -769,6 +777,22 @@ func (m *Manager) updateInternalLockedWithOptions(ctx context.Context, base, aut
 		devinQuotaRestored := mode == updateModeRefresh && ApplyDevinQuotaRestoration(auth, existing, now)
 		if devinQuotaRestored {
 			cooldownStateChanged = true
+			if restoreSeq := m.currentExecutionSeq(); restoreSeq > 0 {
+				if existing.Quota.Exceeded && existing.Quota.Reason == "credential_quota" && existing.Quota.NextRecoverAt.After(now) {
+					if restoreSeq > auth.quotaResetSeq {
+						auth.quotaResetSeq = restoreSeq
+					}
+				} else {
+					for model, state := range auth.ModelStates {
+						if state == nil {
+							continue
+						}
+						if existingState := existing.ModelStates[model]; existingState != nil && existingState.Quota.Exceeded && !state.Quota.Exceeded && restoreSeq > state.quotaResetSeq {
+							state.quotaResetSeq = restoreSeq
+						}
+					}
+				}
+			}
 		} else if existing.Quota.Exceeded && existing.Quota.Reason == "credential_quota" && existing.Quota.NextRecoverAt.After(now) {
 			auth.Unavailable = existing.Unavailable
 			if clearedAuthGrantRetry {
@@ -854,15 +878,34 @@ func (m *Manager) updateInternalLockedWithOptions(ctx context.Context, base, aut
 			if reconcileReenabledAuthState(auth, existing, now) {
 				cooldownStateChanged = true
 			}
+			if reenableSeq := m.currentExecutionSeq(); reenableSeq > 0 {
+				if !auth.Unavailable && auth.Status != StatusError && reenableSeq > auth.availabilityRecoveredSeq {
+					auth.availabilityRecoveredSeq = reenableSeq
+				}
+				for model, state := range auth.ModelStates {
+					if state == nil || state.Status == StatusDisabled || state.Unavailable {
+						continue
+					}
+					if existingState := existing.ModelStates[model]; existingState != nil && existingState.Status == StatusDisabled && reenableSeq > state.availabilityRecoveredSeq {
+						state.availabilityRecoveredSeq = reenableSeq
+					}
+				}
+			}
 		}
 	}
+	preserveAuthRecoveryWatermarks(auth, existing)
 	auth.UpdatedAt = now
 	cooldownStateChanged = m.migrateAuthAliasModelStatesLocked(auth, nil, now, false) || cooldownStateChanged
 	seedInitialForceCooldownDeadlines(auth)
 	if auth.Disabled || auth.Status == StatusDisabled {
 		cooldownStateChanged = clearCooldownStateForAuth(auth, now) || cooldownStateChanged
 	} else if m.cooldownDisabledForAuth(auth) {
-		cooldownStateChanged = clearDisabledCooldownStateForAuth(auth, now) || cooldownStateChanged
+		if clearDisabledCooldownStateForAuth(auth, now) {
+			cooldownStateChanged = true
+			if seq := m.currentExecutionSeq(); seq > auth.availabilityRecoveredSeq {
+				auth.availabilityRecoveredSeq = seq
+			}
+		}
 	} else if m.devinModelLevelCoolingEnabled() {
 		cooldownStateChanged = RescopeDevinCredentialQuotaForModelCooling(auth, now) || cooldownStateChanged
 	}
@@ -882,7 +925,7 @@ func (m *Manager) updateInternalLockedWithOptions(ctx context.Context, base, aut
 	persistMetaMint := (mode == updateModePrepare || mode == updateModeRefresh) && strings.EqualFold(strings.TrimSpace(auth.Provider), "meta")
 	if errPersist := m.persistLocked(ctx, auth); errPersist != nil {
 		// A minted Meta key must reach the store before requests can use it.
-		if _, shared := m.store.(HubAuthority); persistMetaMint || shared {
+		if persistMetaMint {
 			m.mu.Unlock()
 			return nil, false, baseSuperseded, false, fmt.Errorf("persist meta auth: %w", errPersist)
 		}
@@ -953,6 +996,9 @@ func (m *Manager) updateInternalLockedWithOptions(ctx context.Context, base, aut
 	auth.ClearFileSnapshot()
 	authClone := auth.Clone()
 	m.auths[auth.ID] = authClone
+	if m.deferredRefreshLog != nil && (existingBeforeSave == nil || existingBeforeSave.RegistrationEpoch != authClone.RegistrationEpoch || existingBeforeSave.CredentialVersion != authClone.CredentialVersion) {
+		delete(m.deferredRefreshLog, auth.ID)
+	}
 	m.notifyAuthChangeLocked(auth.ID)
 	// Snapshot before unlocking: MarkResult mutates the published auth in place.
 	var schedulerSnapshot *Auth
@@ -1170,6 +1216,9 @@ func (m *Manager) RemoveIf(ctx context.Context, id string, predicate func(*Auth)
 	if m.modelPoolOffsets != nil {
 		delete(m.modelPoolOffsets, id)
 	}
+	if m.deferredRefreshLog != nil {
+		delete(m.deferredRefreshLog, id)
+	}
 	for sessionID, sessionAuths := range m.homeRuntimeAuths {
 		if sessionAuths == nil {
 			continue
@@ -1234,6 +1283,7 @@ func (m *Manager) invalidateSessionAffinity(authID string) {
 	sel := m.Selector()
 	if invalidator, ok := sel.(interface{ InvalidateAuth(string) }); ok && invalidator != nil {
 		invalidator.InvalidateAuth(authID)
+		m.releasePluginSessionBindingsForAuth(authID)
 	}
 }
 
@@ -1292,6 +1342,7 @@ func (m *Manager) Load(ctx context.Context) error {
 	now := time.Now()
 	previousAuths := m.auths
 	m.auths = make(map[string]*Auth, len(items))
+	m.deferredRefreshLog = nil
 	if m.authEpochs == nil {
 		m.authEpochs = make(map[string]uint64, len(items))
 	}
@@ -1307,24 +1358,6 @@ func (m *Manager) Load(ctx context.Context) error {
 		auth.localModelManager = nil
 		if m.usesPublishedModelRoutes(auth) {
 			auth.localModelManager = m
-		}
-		if auth.HubAuthority != nil {
-			if prev := previousAuths[auth.ID]; prev != nil {
-				if sameHubContent(prev, auth) {
-					kept := prev.Clone()
-					kept.localModelManager = auth.localModelManager
-					m.auths[auth.ID] = kept
-					_ = m.migrateAuthAliasModelStatesLocked(m.auths[auth.ID], nil, now, false)
-					if len(m.auths[auth.ID].ModelStates) > 0 {
-						updateAggregatedAvailability(m.auths[auth.ID], now)
-					}
-					continue
-				}
-				auth.Quota = prev.Quota.Clone()
-				auth.ModelStates = prev.ModelStates
-				auth.Success = prev.Success
-				auth.Failed = prev.Failed
-			}
 		}
 		_ = m.migrateAuthAliasModelStatesLocked(auth, nil, now, false)
 		seedInitialForceCooldownDeadlines(auth)

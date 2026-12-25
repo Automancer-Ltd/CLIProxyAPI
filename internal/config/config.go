@@ -12,8 +12,6 @@ type ServerResponseCompression = ResponseCompressionConfig
 
 // Config represents the application's configuration, loaded from a YAML file.
 type Config struct {
-	// HubAuthority is opt-in; contains paths only, never secret values. Changing it requires restart.
-	HubAuthority *HubAuthorityConfig `yaml:"hub-authority,omitempty" json:"-"`
 	// ServerResponseCompression is the JSON-visible mirror of the downstream
 	// response compression settings (YAML: server.response-compression).
 	ServerResponseCompression ResponseCompressionConfig `yaml:"-" json:"response-compression"`
@@ -186,8 +184,9 @@ type Config struct {
 	// Codex configures provider-wide Codex request behavior.
 	Codex CodexConfig `yaml:"codex" json:"codex"`
 
-	// CodexHeaderDefaults configures fallback headers for Codex OAuth model requests.
-	// These are used only when the client does not send its own headers.
+	// CodexHeaderDefaults configures header values for Codex OAuth model requests.
+	// UserAgent overrides the built-in cloaking User-Agent while cloaking is enabled and takes
+	// precedence over client headers when disabled; BetaFeatures is a websocket fallback.
 	CodexHeaderDefaults CodexHeaderDefaults `yaml:"codex-header-defaults" json:"codex-header-defaults"`
 
 	// Claude configures provider-wide Claude request behavior.
@@ -237,18 +236,4 @@ type Config struct {
 
 	// Payload defines default and override rules for provider payload parameters.
 	Payload PayloadConfig `yaml:"payload" json:"payload"`
-}
-
-// HubAuthorityConfig binds one process to Tracker and the dedicated encrypted prefix.
-type HubAuthorityConfig struct {
-	Host              string `yaml:"host"`
-	URL               string `yaml:"url"`
-	AccessIDFile      string `yaml:"access-id-file"`
-	AccessSecretFile  string `yaml:"access-secret-file"`
-	B2Endpoint        string `yaml:"b2-endpoint"`
-	B2Bucket          string `yaml:"b2-bucket"`
-	B2IDFile          string `yaml:"b2-id-file"`
-	B2KeyFile         string `yaml:"b2-key-file"`
-	EncryptionKeyFile string `yaml:"encryption-key-file"`
-	Spool             string `yaml:"spool"`
 }

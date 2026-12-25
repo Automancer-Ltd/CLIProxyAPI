@@ -8,16 +8,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	baseauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
+	baseauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	log "github.com/sirupsen/logrus"
@@ -41,13 +40,7 @@ type CodexAuth struct {
 	refreshJournal    RefreshJournal
 }
 
-var codexRefreshGroup sync.Map // refresh token -> *outerRefreshCall
-
-type outerRefreshCall struct {
-	done   chan struct{}
-	tokens *CodexTokenData
-	err    error
-}
+var codexRefreshGroup baseauth.RefreshSingleFlight[*CodexTokenData]
 
 // NewCodexAuth creates a new CodexAuth service instance.
 // It initializes an HTTP client with proxy settings from the provided configuration.
@@ -216,31 +209,24 @@ func (o *CodexAuth) RefreshTokens(ctx context.Context, refreshToken string) (*Co
 	if ctx == nil {
 		ctx = context.Background()
 	}
-
-	call := &outerRefreshCall{done: make(chan struct{})}
-	active, joined := codexRefreshGroup.LoadOrStore(refreshToken, call)
-	if joined {
-		other := active.(*outerRefreshCall)
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-other.done:
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			return other.tokens, other.err
-		}
-	}
-	defer func() { close(call.done); codexRefreshGroup.Delete(refreshToken) }()
-	refreshCtx, cancelRefresh := context.WithTimeout(context.WithoutCancel(ctx), codexRefreshTimeout)
-	defer cancelRefresh()
-	call.err = codexRefreshReadiness(refreshCtx, "Codex")
-	if call.err == nil {
-		call.tokens, call.err = journalRefresh(refreshCtx, o.journal(ctx), ClientID, refreshToken, func() (*CodexTokenData, error) {
-			return o.refreshTokensSingleFlight(refreshCtx, refreshToken)
-		}, decodeRefreshReceipt)
-	}
-	return call.tokens, call.err
+	skipReadiness := baseauth.ShouldSkipRefreshReadiness(ctx)
+	return codexRefreshGroup.DoCancellable(
+		ctx,
+		refreshToken,
+		skipReadiness,
+		func(callCtx context.Context) error {
+			readinessCtx, cancelReadiness := context.WithTimeout(context.WithoutCancel(callCtx), codexRefreshTimeout)
+			defer cancelReadiness()
+			return codexRefreshReadiness(readinessCtx, "Codex")
+		},
+		func(callCtx context.Context) (*CodexTokenData, error) {
+			refreshCtx, cancelRefresh := context.WithTimeout(context.WithoutCancel(callCtx), codexRefreshTimeout)
+			defer cancelRefresh()
+			return journalRefresh(refreshCtx, o.journal(callCtx), ClientID, refreshToken, func() (*CodexTokenData, error) {
+				return o.refreshTokensSingleFlight(refreshCtx, refreshToken)
+			}, decodeRefreshReceipt)
+		},
+	)
 }
 
 func (o *CodexAuth) refreshTokensSingleFlight(ctx context.Context, refreshToken string) (*CodexTokenData, error) {
@@ -352,21 +338,6 @@ func (o *CodexAuth) CreateTokenStorage(bundle *CodexAuthBundle) *CodexTokenStora
 // RefreshTokensWithRetry refreshes tokens with a built-in retry mechanism.
 // It attempts to refresh the tokens up to a specified maximum number of retries,
 // with an exponential backoff strategy to handle transient network errors.
-// RefreshTokensOnce performs one token request and refuses redirect replay.
-func (o *CodexAuth) RefreshTokensOnce(ctx context.Context, token string) (*CodexTokenData, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), codexRefreshTimeout)
-	defer cancel()
-	copyAuth := *o
-	client := *o.httpClient
-	client.Transport = baseauth.GuardRefreshDispatch(client.Transport)
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	copyAuth.httpClient = &client
-	return copyAuth.refreshTokensSingleFlight(ctx, token)
-}
-
 func (o *CodexAuth) RefreshTokensWithRetry(ctx context.Context, refreshToken string, maxRetries int) (*CodexTokenData, error) {
 	if maxRetries <= 0 {
 		maxRetries = 1

@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	baseauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth"
 	"net/http"
 	"net/url"
 	"strings"
@@ -15,10 +14,10 @@ import (
 	"time"
 
 	"github.com/MoeForge/moego/json"
+	baseauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	log "github.com/sirupsen/logrus"
-	"golang.org/x/sync/singleflight"
 )
 
 // OAuth configuration constants for Claude/Anthropic
@@ -47,7 +46,7 @@ const (
 )
 
 var (
-	claudeRefreshGroup singleflight.Group
+	claudeRefreshGroup baseauth.RefreshSingleFlight[*ClaudeTokenData]
 	claudeRefreshMu    sync.Mutex
 	claudeRefreshBlock = make(map[string]time.Time)
 )
@@ -87,7 +86,7 @@ func resetClaudeRefreshState() {
 	claudeRefreshMu.Lock()
 	defer claudeRefreshMu.Unlock()
 	claudeRefreshBlock = make(map[string]time.Time)
-	claudeRefreshGroup = singleflight.Group{}
+	claudeRefreshGroup.Clear()
 }
 
 func claudeRefreshBlockedUntil(refreshToken string) time.Time {
@@ -546,24 +545,6 @@ func (o *ClaudeAuth) ExchangeCodeForTokens(ctx context.Context, code, state stri
 // Returns:
 //   - *ClaudeTokenData: The new token data with updated access token
 //   - error: An error if token refresh fails
-type refreshTokensOnlyKey struct{}
-
-// RefreshTokensOnce performs one rotation without redirects, retries or profile
-// requests. The shared authority must persist the returned tokens immediately.
-func (o *ClaudeAuth) RefreshTokensOnce(ctx context.Context, token string) (*ClaudeTokenData, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), claudeRefreshTimeout)
-	defer cancel()
-	copyAuth := *o
-	client := *o.httpClient
-	client.Transport = baseauth.GuardRefreshDispatch(client.Transport)
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	copyAuth.httpClient = &client
-	return copyAuth.refreshTokensSingleFlight(context.WithValue(ctx, refreshTokensOnlyKey{}, true), token)
-}
-
 func (o *ClaudeAuth) RefreshTokens(ctx context.Context, refreshToken string) (*ClaudeTokenData, error) {
 	if refreshToken == "" {
 		return nil, fmt.Errorf("refresh token is required")
@@ -579,20 +560,27 @@ func (o *ClaudeAuth) RefreshTokens(ctx context.Context, refreshToken string) (*C
 		}
 	}
 
-	result, err, _ := claudeRefreshGroup.Do(refreshToken, func() (interface{}, error) {
-		refreshCtx, cancelRefresh := context.WithTimeout(context.WithoutCancel(ctx), claudeRefreshTimeout)
-		defer cancelRefresh()
-		if errReadiness := claudeRefreshReadiness(refreshCtx); errReadiness != nil {
-			return nil, errReadiness
-		}
-		refreshCtx = context.WithValue(refreshCtx, claudeRefreshHandshakeTimeoutContextKey{}, claudeRefreshHandshakeTimeout)
-		return o.refreshTokensSingleFlight(refreshCtx, refreshToken)
-	})
+	skipReadiness := baseauth.ShouldSkipRefreshReadiness(ctx)
+	tokenData, err := claudeRefreshGroup.Do(
+		ctx,
+		refreshToken,
+		skipReadiness,
+		func(callCtx context.Context) error {
+			readinessCtx, cancelReadiness := context.WithTimeout(context.WithoutCancel(callCtx), claudeRefreshTimeout)
+			defer cancelReadiness()
+			return claudeRefreshReadiness(readinessCtx)
+		},
+		func(callCtx context.Context) (*ClaudeTokenData, error) {
+			refreshCtx, cancelRefresh := context.WithTimeout(context.WithoutCancel(callCtx), claudeRefreshTimeout)
+			defer cancelRefresh()
+			refreshCtx = context.WithValue(refreshCtx, claudeRefreshHandshakeTimeoutContextKey{}, claudeRefreshHandshakeTimeout)
+			return o.refreshTokensSingleFlight(refreshCtx, refreshToken)
+		},
+	)
 	if err != nil {
 		return nil, err
 	}
-	tokenData, ok := result.(*ClaudeTokenData)
-	if !ok || tokenData == nil {
+	if tokenData == nil {
 		return nil, fmt.Errorf("token refresh failed: invalid single-flight result")
 	}
 	return tokenData, nil
@@ -676,9 +664,6 @@ func (o *ClaudeAuth) refreshTokensSingleFlight(ctx context.Context, refreshToken
 		RateLimitTier:         strings.TrimSpace(tokenResp.Organization.RateLimitTier),
 		Expire:                time.Now().Add(time.Duration(tokenResp.ExpiresIn) * time.Second).Format(time.RFC3339),
 		RefreshTokenExpiresIn: tokenResp.RefreshTokenExpiresIn,
-	}
-	if ctx.Value(refreshTokensOnlyKey{}) == true {
-		return tokenData, nil
 	}
 	profile, errProfile := o.FetchOAuthProfile(ctx, tokenResp.AccessToken)
 	if errProfile != nil {

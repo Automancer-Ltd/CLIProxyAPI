@@ -60,7 +60,13 @@ func NewAntigravityGrantError(status int, headers http.Header, body []byte, fall
 
 // ExchangeAntigravityGrant exchanges one refresh token using the host's credential transport.
 func ExchangeAntigravityGrant(ctx context.Context, client *http.Client, refreshToken string, now func() time.Time) (*AntigravityGrant, error) {
-	form := antigravityRefreshForm(refreshToken)
+	return ExchangeAntigravityGrantForMetadata(ctx, client, refreshToken, nil, now)
+}
+
+// ExchangeAntigravityGrantForMetadata exchanges one refresh token using the OAuth client
+// credentials matching metadata (Unified vs legacy Consumer).
+func ExchangeAntigravityGrantForMetadata(ctx context.Context, client *http.Client, refreshToken string, metadata map[string]any, now func() time.Time) (*AntigravityGrant, error) {
+	form := antigravityRefreshFormForMetadata(refreshToken, metadata)
 
 	httpReq, errReq := http.NewRequestWithContext(ctx, http.MethodPost, antigravity.TokenEndpoint, strings.NewReader(form.Encode()))
 	if errReq != nil {
@@ -108,9 +114,7 @@ func ExchangeAntigravityGrant(ctx context.Context, client *http.Client, refreshT
 	}
 	tokenResp.AccessToken = strings.TrimSpace(tokenResp.AccessToken)
 	if tokenResp.AccessToken == "" {
-		// Return the partial response so a hub-authority caller keeps a rotated refresh_token.
-		tokenResp.RefreshToken = strings.TrimSpace(tokenResp.RefreshToken)
-		return &tokenResp, NewAntigravityGrantError(http.StatusBadGateway, nil, nil, "antigravity token refresh returned empty access_token")
+		return nil, NewAntigravityGrantError(http.StatusBadGateway, nil, nil, "antigravity token refresh returned empty access_token")
 	}
 	if tokenResp.ExpiresIn <= 0 {
 		return nil, NewAntigravityGrantError(http.StatusBadGateway, nil, nil, "antigravity token refresh returned non-positive expires_in")
@@ -149,12 +153,23 @@ func (e *GrantAcquisitionError) Unwrap() error { return e.Err }
 const AntigravityAICodeScope = antigravity.AICodeScope
 
 func antigravityRefreshForm(grant string) url.Values {
-	return url.Values{"grant_type": {"refresh_token"}, "refresh_token": {grant}, "client_id": {antigravity.ClientID}, "client_secret": {antigravity.ClientSecret}}
+	return antigravityRefreshFormForMetadata(grant, nil)
+}
+
+func antigravityRefreshFormForMetadata(grant string, metadata map[string]any) url.Values {
+	clientID, clientSecret := antigravity.OAuthClientCredentials(metadata)
+	return url.Values{"grant_type": {"refresh_token"}, "refresh_token": {grant}, "client_id": {clientID}, "client_secret": {clientSecret}}
 }
 
 // AntigravityAICodeGrantForm restricts the exchange to the single AICode scope.
 func AntigravityAICodeGrantForm(grant string) url.Values {
-	form := antigravityRefreshForm(grant)
+	return AntigravityAICodeGrantFormForMetadata(grant, nil)
+}
+
+// AntigravityAICodeGrantFormForMetadata restricts the exchange to the single AICode scope
+// using the OAuth client credentials matching metadata (Unified vs legacy Consumer).
+func AntigravityAICodeGrantFormForMetadata(grant string, metadata map[string]any) url.Values {
+	form := antigravityRefreshFormForMetadata(grant, metadata)
 	form.Set("scope", antigravity.AICodeScope)
 	return form
 }
@@ -162,13 +177,19 @@ func AntigravityAICodeGrantForm(grant string) url.Values {
 // NewAntigravityAICodeGrantRequest creates the restricted OAuth exchange. Hosts
 // retain their own token cache, timeouts, transport and redirect policy.
 func NewAntigravityAICodeGrantRequest(ctx context.Context, endpoint, grant, userAgent string) (*http.Request, error) {
+	return NewAntigravityAICodeGrantRequestForMetadata(ctx, endpoint, grant, userAgent, nil)
+}
+
+// NewAntigravityAICodeGrantRequestForMetadata creates the restricted OAuth exchange
+// using the OAuth client credentials matching metadata.
+func NewAntigravityAICodeGrantRequestForMetadata(ctx context.Context, endpoint, grant, userAgent string, metadata map[string]any) (*http.Request, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if strings.TrimSpace(grant) == "" {
 		return nil, fmt.Errorf("antigravity: missing refresh grant")
 	}
-	form := AntigravityAICodeGrantForm(grant)
+	form := AntigravityAICodeGrantFormForMetadata(grant, metadata)
 	req, errReq := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if errReq != nil {
 		return nil, errReq

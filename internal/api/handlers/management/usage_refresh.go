@@ -15,7 +15,6 @@ import (
 	"sync"
 	"time"
 
-	gjson "github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
@@ -359,20 +358,6 @@ func (h *Handler) pollUsage(ctx context.Context, auth *coreauth.Auth, fetch usag
 	defer cancel()
 	record.AttemptedAt = now
 	// Only poll state changes on failure. Inference/auth cooldowns are independent.
-	if auth.HubAuthority != nil && auth.Provider == "meta" {
-		updated, err := h.authManager.ForceRefreshAuth(ctx, auth.ID)
-		if err != nil || updated == nil {
-			record.Error = "hub Meta usage refresh unavailable"
-			return record
-		}
-		raw, _ := json.Marshal(map[string]any{"subs_tier_name": updated.Metadata["subs_tier_name"], "subs_usage": updated.Metadata["subs_usage"]})
-		result := parseMetaUsage(gjson.ParseBytes(raw))
-		if len(result.windows) == 0 {
-			result.windows = usageLiveWindows(record.Windows, now)
-		}
-		record.Plan, record.Windows, record.FetchedAt, record.Error = result.plan, result.windows, now, ""
-		return record
-	}
 	if usageKind(auth) == "antigravity" {
 		var hosts map[string]string
 		if cfg := h.configSnapshot(); cfg != nil {
@@ -415,10 +400,6 @@ func (h *Handler) pollUsage(ctx context.Context, auth *coreauth.Auth, fetch usag
 			return record
 		}
 		auth, token = refreshed, tokenValueForAuth(refreshed)
-		if err := h.authManager.AuthorizeHub(ctx, auth); err != nil {
-			record.Error = err.Error()
-			return record
-		}
 		client.Transport = h.apiCallTransport(auth, "")
 		result, errFetch = fetch(ctx, client, auth, token)
 	}
@@ -462,11 +443,6 @@ func usageLiveWindows(windows []coreauth.UsageWindow, now time.Time) []coreauth.
 // usageToken returns the bearer token a provider's usage endpoint accepts.
 // Muse reports usage on the key-mint call, which takes the device (dca) token.
 func (h *Handler) usageToken(ctx context.Context, auth *coreauth.Auth) (string, error) {
-	if h.authManager != nil {
-		if err := h.authManager.AuthorizeHub(ctx, auth); err != nil {
-			return "", err
-		}
-	}
 	if strings.EqualFold(auth.Provider, "meta") {
 		for _, key := range []string{"dca_token", "access_token"} {
 			if value, _ := auth.Metadata[key].(string); strings.HasPrefix(strings.TrimSpace(value), "dca:") {

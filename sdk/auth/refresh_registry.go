@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -61,16 +60,9 @@ func BuiltInRefreshReason(a *cliproxyauth.Auth) string {
 	return ""
 }
 
-var errHubAuthorityRefresh = errors.New("refresh credential: the hub authority owns this login; refresh it through the manager")
-
 // RefreshCredential acquires grants on the authoritative host. The caller
 // supplies a private snapshot and may provide a proxy-aware acquisition client.
 func RefreshCredential(ctx context.Context, cfg *config.Config, a *cliproxyauth.Auth, client *http.Client) (GrantRefreshResult, error) {
-	if a != nil && a.HubAuthority != nil {
-		// The hub authority records each one-use grant itself; a direct exchange here would rotate
-		// the grant behind it. Authority-held logins refresh only through the manager.
-		return GrantRefreshResult{}, errHubAuthorityRefresh
-	}
 	if a != nil && a.AllRefreshGrantsRejected() {
 		if a.RefreshError != nil && cliproxyauth.IsTerminalCredentialRefresh(a, a.RefreshError) {
 			return GrantRefreshResult{}, a.RefreshError
@@ -121,7 +113,7 @@ func RefreshCredential(ctx context.Context, cfg *config.Config, a *cliproxyauth.
 	case "antigravity":
 		isolated, cleanup := AntigravityOAuthClient(client)
 		defer cleanup()
-		grant, errGrant := ExchangeAntigravityGrant(ctx, isolated, grantString(a.Metadata, "refresh_token"), time.Now)
+		grant, errGrant := ExchangeAntigravityGrantForMetadata(ctx, isolated, grantString(a.Metadata, "refresh_token"), a.Metadata, time.Now)
 		if errGrant != nil {
 			return GrantRefreshResult{}, errGrant
 		}

@@ -23,8 +23,6 @@ const (
 	AntigravityAICodeEndpointModeV1Alpha    = internalconfig.AntigravityAICodeEndpointModeV1Alpha
 )
 
-type HubAuthorityConfig = internalconfig.HubAuthorityConfig
-
 type ModelCatalogs = internalconfig.ModelCatalogs
 
 type ClientConfig = internalconfig.ClientConfig
@@ -136,4 +134,10 @@ func NormalizeOAuthExcludedModels(entries map[string][]string) map[string][]stri
 // DefaultCredentialBaseURL resolves an omitted endpoint for a stored credential.
 func DefaultCredentialBaseURL(provider string) string {
 	return internalconfig.DefaultCredentialBaseURL(provider)
+}
+
+// NormalizeRoutingStrategy normalizes a configured routing strategy alias into
+// its canonical name and reports whether the value is supported.
+func NormalizeRoutingStrategy(strategy string) (string, bool) {
+	return internalconfig.NormalizeRoutingStrategy(strategy)
 }
