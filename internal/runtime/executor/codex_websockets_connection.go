@@ -38,11 +38,6 @@ func (e *CodexWebsocketsExecutor) dialCodexWebsocket(ctx context.Context, auth *
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	guardedDial, err := cliproxyauth.GuardHubDial(ctx, auth, dialer.NetDialContext)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	dialer.NetDialContext = guardedDial
 	conn, resp, err := dialer.DialContext(ctx, wsURL, headers)
 	if err != nil {
 		cliproxyexecutor.MarkUpstreamAttempt(ctx)
@@ -90,12 +85,7 @@ func writeWebsocketPayloadMessage(provider string, sess *codexWebsocketSession, 
 	return errSend
 }
 
-func writeCodexWebsocketMessage(ctx context.Context, sess *codexWebsocketSession, conn *websocket.Conn, payload []byte) error {
-	if conn != nil {
-		if err := cliproxyauth.AuthorizeHubConn(ctx, conn.UnderlyingConn()); err != nil {
-			return err
-		}
-	}
+func writeCodexWebsocketMessage(sess *codexWebsocketSession, conn *websocket.Conn, payload []byte) error {
 	return writeWebsocketPayloadMessage("codex", sess, conn, payload)
 }
 
@@ -103,14 +93,14 @@ func writeCodexWebsocketMessage(ctx context.Context, sess *codexWebsocketSession
 // Once the write completes, the read loop handles cancellation itself.
 func writeCodexWebsocketRequest(ctx context.Context, sess *codexWebsocketSession, conn *websocket.Conn, closer *websocketConnectionCloser, payload []byte) error {
 	if sess == nil || !sess.ephemeral || cliproxyexecutor.DownstreamWebsocket(ctx) {
-		return writeCodexWebsocketMessage(ctx, sess, conn, payload)
+		return writeCodexWebsocketMessage(sess, conn, payload)
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	stop := context.AfterFunc(ctx, func() { _ = closer.Close() })
 	defer stop()
-	errSend := writeCodexWebsocketMessage(ctx, sess, conn, payload)
+	errSend := writeCodexWebsocketMessage(sess, conn, payload)
 	if errCtx := ctx.Err(); errCtx != nil {
 		return errCtx
 	}
@@ -240,15 +230,7 @@ func extendCodexWebsocketReadDeadline(conn *websocket.Conn) {
 	_ = underlying.SetReadDeadline(time.Now().Add(codexResponsesWebsocketIdleTimeout))
 }
 
-func readCodexWebsocketMessage(ctx context.Context, sess *codexWebsocketSession, conn *websocket.Conn, readCh chan codexWebsocketRead) (kind int, data []byte, err error) {
-	defer func() {
-		if conn != nil && err == nil {
-			if denied := cliproxyauth.CheckHubConn(conn.UnderlyingConn()); denied != nil {
-				kind, data, err = 0, nil, denied
-			}
-		}
-	}()
-
+func readCodexWebsocketMessage(ctx context.Context, sess *codexWebsocketSession, conn *websocket.Conn, readCh chan codexWebsocketRead) (int, []byte, error) {
 	if sess == nil {
 		if conn == nil {
 			return 0, nil, fmt.Errorf("codex websockets executor: websocket conn is nil")

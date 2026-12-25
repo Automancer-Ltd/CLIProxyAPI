@@ -2123,7 +2123,7 @@ func TestNewAntigravityAICodeProbeTokenClientIsolatedWhenDefaultTransportIsCusto
 	http.DefaultTransport = customRT
 	t.Cleanup(func() { http.DefaultTransport = origDefault })
 
-	client, cleanup, errClient := newAntigravityAICodeProbeTokenClient("", nil)
+	client, cleanup, errClient := newAntigravityAICodeProbeTokenClient("")
 	if errClient != nil {
 		t.Fatalf("newAntigravityAICodeProbeTokenClient() error = %v", errClient)
 	}
@@ -2160,7 +2160,7 @@ func TestNewAntigravityAICodeProbeTokenClientIsolatedWhenDefaultTransportIsCusto
 	antigravityAICodeTokenEndpoint = tokenSrv.URL
 	t.Cleanup(func() { antigravityAICodeTokenEndpoint = origTokenEP })
 
-	tok, status, errTok := acquireAntigravityAICodeAccessToken(t.Context(), nil, "cred-isolated-rt", "refresh-isolated-rt", "")
+	tok, status, errTok := acquireAntigravityAICodeAccessToken(t.Context(), "cred-isolated-rt", "refresh-isolated-rt", "")
 	if errTok != nil || status != sdkauth.AntigravityProbeStatusSuccess || tok != "isolated-tok-ok" {
 		t.Fatalf("acquireAntigravityAICodeAccessToken() = (%q, %v, %v), want (isolated-tok-ok, Success, nil)", tok, status, errTok)
 	}
@@ -6696,7 +6696,7 @@ func TestAntigravityAICodeReviewFindingsCatalogGatesStrictDenialsAndSharedCooldo
 				rt := "rt-edge-" + tc.name
 				auth.Metadata["refresh_token"] = rt
 				sharedKey := antigravityAICodeProbeCredentialKey(auth, rt)
-				_, status, errTok := acquireAntigravityAICodeAccessToken(t.Context(), nil, sharedKey, rt, "")
+				_, status, errTok := acquireAntigravityAICodeAccessToken(t.Context(), sharedKey, rt, "")
 				if errTok == nil || status != sdkauth.AntigravityProbeStatusAuthError {
 					t.Fatalf("%s status=%v err=%v, want AuthError", tc.name, status, errTok)
 				}
@@ -6770,7 +6770,7 @@ func TestAntigravityAICodeReviewFindingsCatalogGatesStrictDenialsAndSharedCooldo
 		}
 		done := make(chan res, 1)
 		go func() {
-			tok, st, errTok := acquireAntigravityAICodeAccessToken(t.Context(), nil, sharedKey, rt, "")
+			tok, st, errTok := acquireAntigravityAICodeAccessToken(t.Context(), sharedKey, rt, "")
 			done <- res{tok: tok, status: st, err: errTok}
 		}()
 
@@ -8065,7 +8065,7 @@ func TestAcquireAntigravityAICodeAccessTokenHardeningAndFetchConfig401Retry(t *t
 		auth.Metadata["refresh_token"] = "rt-ua-prertt"
 		credKey := antigravityAICodeProbeCredentialKey(auth, "rt-ua-prertt")
 
-		tok, status, errTok := acquireAntigravityAICodeAccessToken(t.Context(), nil, credKey, "rt-ua-prertt", "direct")
+		tok, status, errTok := acquireAntigravityAICodeAccessToken(t.Context(), credKey, "rt-ua-prertt", "direct")
 		if errTok != nil || status != sdkauth.AntigravityProbeStatusSuccess || tok != "ua-pre-rtt-tok" {
 			t.Fatalf("acquireAntigravityAICodeAccessToken() = (%q, %v, %v), want (ua-pre-rtt-tok, Success, nil)", tok, status, errTok)
 		}
@@ -8093,7 +8093,7 @@ func TestAcquireAntigravityAICodeAccessTokenHardeningAndFetchConfig401Retry(t *t
 		authCap := antigravityTestAuth("probe-ua-24h-cap", "https://daily-cloudcode-pa.googleapis.com")
 		authCap.Metadata["refresh_token"] = "rt-ua-24h-cap"
 		capCredKey := antigravityAICodeProbeCredentialKey(authCap, "rt-ua-24h-cap")
-		tokCap, statusCap, errCap := acquireAntigravityAICodeAccessToken(t.Context(), nil, capCredKey, "rt-ua-24h-cap", "direct")
+		tokCap, statusCap, errCap := acquireAntigravityAICodeAccessToken(t.Context(), capCredKey, "rt-ua-24h-cap", "direct")
 		if errCap != nil || statusCap != sdkauth.AntigravityProbeStatusSuccess || tokCap != "ua-pre-rtt-tok" {
 			t.Fatalf("acquireAntigravityAICodeAccessToken(48h) = (%q, %v, %v), want (ua-pre-rtt-tok, Success, nil)", tokCap, statusCap, errCap)
 		}
@@ -8113,7 +8113,7 @@ func TestAcquireAntigravityAICodeAccessTokenHardeningAndFetchConfig401Retry(t *t
 		expiredAuth := antigravityTestAuth("probe-already-expired", "https://daily-cloudcode-pa.googleapis.com")
 		expiredAuth.Metadata["refresh_token"] = "rt-already-expired"
 		expiredKey := antigravityAICodeProbeCredentialKey(expiredAuth, "rt-already-expired")
-		if token, status, errExpired := acquireAntigravityAICodeAccessToken(t.Context(), nil, expiredKey, "rt-already-expired", "direct"); token != "" || status != sdkauth.AntigravityProbeStatusAuthError || errExpired == nil {
+		if token, status, errExpired := acquireAntigravityAICodeAccessToken(t.Context(), expiredKey, "rt-already-expired", "direct"); token != "" || status != sdkauth.AntigravityProbeStatusAuthError || errExpired == nil {
 			t.Fatalf("expired exchange returned token=%v, status=%v, error=%v", token != "", status, errExpired)
 		}
 		antigravityAICodeTokenCacheMu.Lock()
@@ -8146,7 +8146,7 @@ func TestAcquireAntigravityAICodeAccessTokenHardeningAndFetchConfig401Retry(t *t
 				auth.Metadata["refresh_token"] = rt
 				credKey := antigravityAICodeProbeCredentialKey(auth, rt)
 
-				_, status, errTok := acquireAntigravityAICodeAccessToken(t.Context(), nil, credKey, rt, "direct")
+				_, status, errTok := acquireAntigravityAICodeAccessToken(t.Context(), credKey, rt, "direct")
 				if errTok == nil || status != sdkauth.AntigravityProbeStatusAuthError {
 					t.Fatalf("acquireAntigravityAICodeAccessToken(%s) = (%v, %v), want (AuthError, err)", oauthErr, status, errTok)
 				}
@@ -8204,7 +8204,7 @@ func TestAcquireAntigravityAICodeAccessTokenHardeningAndFetchConfig401Retry(t *t
 		resBCh := make(chan callResult, 1)
 
 		go func() {
-			tok, st, errTok := acquireAntigravityAICodeAccessToken(ctxA, nil, credKey, rt, "direct")
+			tok, st, errTok := acquireAntigravityAICodeAccessToken(ctxA, credKey, rt, "direct")
 			resACh <- callResult{tok: tok, status: st, err: errTok}
 		}()
 
@@ -8212,7 +8212,7 @@ func TestAcquireAntigravityAICodeAccessTokenHardeningAndFetchConfig401Retry(t *t
 
 		// Caller B joins the active singleflight before Caller A cancels.
 		go func() {
-			tok, st, errTok := acquireAntigravityAICodeAccessToken(t.Context(), nil, credKey, rt, "direct")
+			tok, st, errTok := acquireAntigravityAICodeAccessToken(t.Context(), credKey, rt, "direct")
 			resBCh <- callResult{tok: tok, status: st, err: errTok}
 		}()
 
@@ -8639,7 +8639,7 @@ func TestAcquireAntigravityAICodeAccessTokenHardeningAndFetchConfig401Retry(t *t
 				auth.Metadata["refresh_token"] = rt
 				credKey := antigravityAICodeProbeCredentialKey(auth, rt)
 
-				_, tokStatus, errTok := acquireAntigravityAICodeAccessToken(t.Context(), nil, credKey, rt, "direct")
+				_, tokStatus, errTok := acquireAntigravityAICodeAccessToken(t.Context(), credKey, rt, "direct")
 				if errTok == nil {
 					t.Fatalf("acquireAntigravityAICodeAccessToken(%s) error = nil", tc.name)
 				}

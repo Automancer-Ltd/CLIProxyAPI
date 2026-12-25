@@ -2279,15 +2279,7 @@ func (m *Manager) refreshAuthForRequestAtVersion(ctx context.Context, id, failed
 	// Attach the Manager execution refresh coordinator so background probes spawned
 	// inside Refresh can detach it and still serialize and persist follow-up refreshes.
 	refreshCtx := m.withExecutionAuthRefresh(ctx, executionAuthRefreshOptions{holdRefreshLock: true})
-	var updated *Auth
-	var err error
-	if authority := m.hubAuthority(); authority != nil {
-		updated, err = authority.Refresh(refreshCtx, base.Clone(), func(inner context.Context, a *Auth) (*Auth, error) {
-			return exec.Refresh(context.WithValue(inner, hubRefreshKey{}, hubRefreshPermission{a.HubAccountID, a.HubGeneration}), a)
-		})
-	} else {
-		updated, err = exec.Refresh(refreshCtx, base.Clone())
-	}
+	updated, err := exec.Refresh(refreshCtx, base.Clone())
 	// A background refresh has no request to replay. Its existing version
 	// checks protect the store; only an in-flight request needs lineage proof.
 	if err == nil && requestAttemptedAuthsFromContext(ctx) != nil {

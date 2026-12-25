@@ -569,23 +569,6 @@ func (h *Handler) saveTokenRecord(ctx context.Context, record *coreauth.Auth) (s
 	var adoptXAICredential bool
 
 	store := h.tokenStoreWithBaseDir()
-	if _, shared := store.(coreauth.HubAuthority); shared {
-		if h.postAuthHook != nil {
-			if err := h.postAuthHook(ctx, record); err != nil {
-				return "", err
-			}
-		}
-		path, err := store.Save(coreauth.WithAuthCreationIntent(ctx), record)
-		if err != nil {
-			return "", err
-		}
-		if h.postAuthPersistHook != nil {
-			err = h.postAuthPersistHook(ctx, record)
-		} else if h.authManager != nil {
-			_, err = h.authManager.Register(ctx, record)
-		}
-		return path, err
-	}
 	if store == nil {
 		return "", fmt.Errorf("token store unavailable")
 	}

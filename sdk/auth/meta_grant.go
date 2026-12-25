@@ -7,8 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/MoeForge/moego/json"
-
 	metaauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/meta"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
@@ -19,24 +17,13 @@ var metaRefreshGroup singleflight.Group
 
 // RefreshMeta mints an execution key and updates the associated subscription fields.
 func RefreshMeta(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth, dcaToken string, client *http.Client) (*cliproxyauth.Auth, error) {
-	if err := cliproxyauth.HubRefreshAllowed(ctx, auth); err != nil {
-		return nil, err
-	}
-	mint := func() (any, error) {
+	mintRes, err, _ := metaRefreshGroup.Do(dcaToken, func() (any, error) {
 		authSvc := metaauth.NewMetaAuthWithProxyURL(cfg, auth.ProxyURL)
 		if client != nil {
 			authSvc.SetHTTPClient(client)
 		}
 		return authSvc.MintAPIKey(ctx, dcaToken)
-	}
-	var mintRes any
-	var err error
-	if auth.HubAuthority != nil {
-		// The hub authority records each grant use itself; a shared in-flight mint would hide one.
-		mintRes, err = mint()
-	} else {
-		mintRes, err, _ = metaRefreshGroup.Do(dcaToken, mint)
-	}
+	})
 	if err != nil {
 		return nil, fmt.Errorf("meta executor: mint API key failed: %w", err)
 	}
@@ -73,13 +60,6 @@ func RefreshMeta(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Aut
 		auth.Metadata["subs_tier_id"] = minted.SubsTierID
 	} else {
 		delete(auth.Metadata, "subs_tier_id")
-	}
-	if auth.HubAuthority != nil {
-		var usage any
-		if len(minted.SubsUsage) > 0 {
-			_ = json.Unmarshal(minted.SubsUsage, &usage)
-		}
-		auth.Metadata["subs_usage"] = usage
 	}
 	auth.Metadata["is_subs_active"] = minted.IsSubsActive
 	auth.Metadata["has_payment_method"] = minted.HasPaymentMethod

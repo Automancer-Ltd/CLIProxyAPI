@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/MoeForge/moego/ojson"
-	baseauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/antigravity"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/home"
@@ -777,9 +776,6 @@ func (e *AntigravityExecutor) Refresh(ctx context.Context, auth *cliproxyauth.Au
 	}
 	updated, errRefresh := e.refreshToken(ctx, auth.Clone(), ctx)
 	if errRefresh != nil {
-		if auth.HubAuthority != nil {
-			return updated, errRefresh
-		}
 		return nil, errRefresh
 	}
 	return updated, nil
@@ -1258,11 +1254,6 @@ func antigravityRefreshSingleFlightKey(ctx context.Context, cfg *config.Config, 
 }
 
 func (e *AntigravityExecutor) refreshTokenWithOptions(ctx context.Context, auth *cliproxyauth.Auth, requestCtx context.Context, discoverProject bool) (*cliproxyauth.Auth, error) {
-	if refreshed, handled, err := cliproxyauth.RunHubRefresh(ctx, auth, func(inner context.Context, a *cliproxyauth.Auth) (*cliproxyauth.Auth, error) {
-		return e.refreshTokenWithOptions(inner, a, requestCtx, discoverProject)
-	}); handled {
-		return refreshed, err
-	}
 	if auth == nil {
 		return nil, statusErr{code: http.StatusUnauthorized, msg: "missing auth", credentialScoped: true}
 	}
@@ -1289,32 +1280,12 @@ func (e *AntigravityExecutor) refreshTokenWithOptions(ctx context.Context, auth 
 
 	// Once the broad OAuth refresh starts, wait for the bounded flight so outer
 	// coordinators always persist any rotated refresh_token before releasing locks.
-	refresh := func() (interface{}, error) {
+	result, errRefresh, _ := antigravityRefreshGroup.Do(flightKey, func() (interface{}, error) {
 		// A caller may leave, but shared credential acquisition must still be bounded.
 		refreshCtx, cancelRefresh := context.WithTimeout(context.WithoutCancel(ctx), antigravityCredentialAcquisitionTimeout)
 		defer cancelRefresh()
 		return e.refreshTokenSingleFlight(refreshCtx, auth, refreshToken)
-	}
-	var result any
-	var errRefresh error
-	if auth.HubAuthority != nil {
-		// The hub authority owns the grant: never share a flight across its records.
-		result, errRefresh = refresh()
-	} else {
-		result, errRefresh, _ = antigravityRefreshGroup.Do(flightKey, refresh)
-	}
-	if errRefresh != nil && auth.HubAuthority != nil {
-		// A hub-authority refresh keeps any rotated refresh_token from a partial
-		// response so the authority can record it before reporting the error.
-		cliproxyexecutor.MarkUpstreamAttempt(requestCtx)
-		if partial, ok := result.(*antigravityTokenRefreshData); ok && partial != nil && strings.TrimSpace(partial.RefreshToken) != "" {
-			if auth.Metadata == nil {
-				auth.Metadata = make(map[string]any)
-			}
-			auth.Metadata["refresh_token"] = strings.TrimSpace(partial.RefreshToken)
-		}
-		return auth, errRefresh
-	}
+	})
 	if errRefresh != nil {
 		// Any error returned by the shared flight came from the real OAuth HTTP
 		// call inside the closure (local missing-credential checks return above,
@@ -1342,9 +1313,6 @@ func (e *AntigravityExecutor) refreshTokenWithOptions(ctx context.Context, auth 
 	auth.BindAntigravitySignatureGrant(grant.Identity, "")
 	cliproxyauth.RecordAntigravityOAuthRefresh(beforeRefresh, auth)
 	e.invalidateAICodeAccessToken(auth, "")
-	if auth.HubAuthority != nil {
-		return auth, nil
-	}
 	if discoverProject && !isAntigravityAuthDisabled(auth) {
 		if errProject := e.ensureAntigravityProjectID(ctx, auth, accessToken); errProject != nil {
 			log.Warnf("antigravity executor: ensure project id failed: %v", errProject)
@@ -1400,19 +1368,12 @@ func verifyAntigravityHomeRefreshContinuity(expectedGrant, expectedAccessTokenSH
 }
 
 func (e *AntigravityExecutor) refreshTokenSingleFlight(ctx context.Context, auth *cliproxyauth.Auth, refreshToken string) (*antigravityTokenRefreshData, error) {
-	transportAuth := auth
-	if auth.HubAuthority != nil {
-		transportAuth = auth.Clone()
-		transportAuth.HubAuthority = nil
-	}
-	client, cleanup := newAntigravityOAuthHTTPClient(ctx, e.cfg, transportAuth, 0)
+	client, cleanup := newAntigravityOAuthHTTPClient(ctx, e.cfg, auth, 0)
 	defer cleanup()
-	client = baseauth.RefreshClient(ctx, client)
 	grant, err := sdkauth.ExchangeAntigravityGrant(ctx, helps.WithAntigravityHTTPClientTrace(client, auth, "oauth_refresh"), refreshToken, antigravityNow)
 	var upstream *sdkauth.AntigravityGrantError
 	if errors.As(err, &upstream) {
-		// grant is non-nil only for a partial response that still rotated the refresh_token.
-		return grant, newAntigravityOAuthStatusErr(upstream.Status, upstream.Header, upstream.Body, upstream.Error())
+		return nil, newAntigravityOAuthStatusErr(upstream.Status, upstream.Header, upstream.Body, upstream.Error())
 	}
 	return grant, err
 }

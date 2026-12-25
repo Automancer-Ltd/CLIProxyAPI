@@ -310,10 +310,6 @@ func (m *Manager) registerLocked(ctx context.Context, auth *Auth, releaseMutatio
 	// Persist failures stay non-fatal, but must not be silent: a restart would
 	// lose the credential that only exists in memory.
 	if errPersist := m.persistLocked(ctx, auth); errPersist != nil {
-		if _, shared := m.store.(HubAuthority); shared {
-			m.mu.Unlock()
-			return nil, errPersist
-		}
 		log.WithFields(log.Fields{"auth_id": auth.ID, "credential": auth.ID, "provider": auth.Provider}).Warnf("failed to persist registered auth %s (%s): %v", auth.Provider, auth.ID, errPersist)
 	}
 	if m.authEpochs[auth.ID] != auth.RegistrationEpoch {
@@ -565,18 +561,6 @@ func (m *Manager) updateInternalLockedWithOptions(ctx context.Context, base, aut
 		if merged != nil {
 			if merged.Disabled || merged.Status == StatusDisabled {
 				merged.RefreshFailures = auth.RefreshFailures
-			}
-			if auth.HubAuthority != nil {
-				merged.HubAuthority = auth.HubAuthority
-				merged.HubAccountID = auth.HubAccountID
-				merged.HubGeneration = auth.HubGeneration
-				merged.HubBaseline = auth.HubBaseline
-				merged.Metadata = auth.Metadata
-				merged.Attributes = auth.Attributes
-				merged.Disabled = auth.Disabled
-				merged.Label = auth.Label
-				merged.Prefix = auth.Prefix
-				merged.ProxyURL = auth.ProxyURL
 			}
 			auth = merged
 			NormalizeCredentialMetadata(auth.Metadata)
@@ -882,7 +866,7 @@ func (m *Manager) updateInternalLockedWithOptions(ctx context.Context, base, aut
 	persistMetaMint := (mode == updateModePrepare || mode == updateModeRefresh) && strings.EqualFold(strings.TrimSpace(auth.Provider), "meta")
 	if errPersist := m.persistLocked(ctx, auth); errPersist != nil {
 		// A minted Meta key must reach the store before requests can use it.
-		if _, shared := m.store.(HubAuthority); persistMetaMint || shared {
+		if persistMetaMint {
 			m.mu.Unlock()
 			return nil, false, baseSuperseded, false, fmt.Errorf("persist meta auth: %w", errPersist)
 		}
@@ -1307,24 +1291,6 @@ func (m *Manager) Load(ctx context.Context) error {
 		auth.localModelManager = nil
 		if m.usesPublishedModelRoutes(auth) {
 			auth.localModelManager = m
-		}
-		if auth.HubAuthority != nil {
-			if prev := previousAuths[auth.ID]; prev != nil {
-				if sameHubContent(prev, auth) {
-					kept := prev.Clone()
-					kept.localModelManager = auth.localModelManager
-					m.auths[auth.ID] = kept
-					_ = m.migrateAuthAliasModelStatesLocked(m.auths[auth.ID], nil, now, false)
-					if len(m.auths[auth.ID].ModelStates) > 0 {
-						updateAggregatedAvailability(m.auths[auth.ID], now)
-					}
-					continue
-				}
-				auth.Quota = prev.Quota.Clone()
-				auth.ModelStates = prev.ModelStates
-				auth.Success = prev.Success
-				auth.Failed = prev.Failed
-			}
 		}
 		_ = m.migrateAuthAliasModelStatesLocked(auth, nil, now, false)
 		seedInitialForceCooldownDeadlines(auth)

@@ -37,10 +37,6 @@ func (h *Handler) DownloadAuthFile(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "credential export is only available on the hub's own host; copy the file there instead"})
 		return
 	}
-	if _, shared := h.tokenStoreWithBaseDir().(coreauth.HubAuthority); shared {
-		c.JSON(409, gin.H{"error": "shared auth export requires the verified encrypted head"})
-		return
-	}
 	name := strings.TrimSpace(c.Query("name"))
 	if isUnsafeAuthFileName(name) {
 		c.JSON(400, gin.H{"error": "invalid name"})
@@ -160,10 +156,6 @@ func (h *Handler) DeleteAuthFile(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	if _, shared := h.tokenStoreWithBaseDir().(coreauth.HubAuthority); shared && c.Query("all") != "" {
-		c.JSON(409, gin.H{"error": "shared credentials require individual removal"})
-		return
-	}
 	if all := c.Query("all"); all == "true" || all == "1" || all == "*" {
 		authDir := h.currentHandlerAuthDir()
 		entries, err := os.ReadDir(authDir)
@@ -307,10 +299,7 @@ func (h *Handler) storeUploadedAuthFile(ctx context.Context, file *multipart.Fil
 }
 
 func (h *Handler) writeAuthFile(ctx context.Context, name string, data []byte) error {
-	// A shared hub authority owns every credential write, including v8 uploads:
-	// saveTokenRecord keeps the account's holds, groups and status.
-	_, shared := h.tokenStoreWithBaseDir().(coreauth.HubAuthority)
-	if isV8AuthFileMutation(ctx) && !shared {
+	if isV8AuthFileMutation(ctx) {
 		return h.writeAuthFileV8(ctx, name, data)
 	}
 	dst := filepath.Join(h.currentHandlerAuthDir(), filepath.Base(name))
@@ -321,10 +310,6 @@ func (h *Handler) writeAuthFile(ctx context.Context, name string, data []byte) e
 	}
 	auth, err := h.buildAuthFromFileData(dst, data)
 	if err != nil {
-		return err
-	}
-	if shared {
-		_, err := h.saveTokenRecord(ctx, auth)
 		return err
 	}
 	release := h.beginSIWCFileMutation(ctx, dst)
@@ -556,19 +541,6 @@ func (h *Handler) deleteAuthFileByName(ctx context.Context, name string) (string
 		return "", http.StatusBadRequest, fmt.Errorf("invalid name")
 	}
 
-	if store := h.tokenStoreWithBaseDir(); store != nil {
-		if _, shared := store.(coreauth.HubAuthority); shared {
-			target := h.findAuthForDelete(name)
-			if target == nil {
-				return name, 404, errAuthFileNotFound
-			}
-			if err := store.Delete(ctx, target.ID); err != nil {
-				return name, 503, err
-			}
-			h.removeAuth(ctx, target.ID)
-			return name, 200, nil
-		}
-	}
 	targetPath := filepath.Join(h.currentHandlerAuthDir(), filepath.Base(name))
 	targetID := ""
 	if targetAuth := h.findAuthForDelete(name); targetAuth != nil {

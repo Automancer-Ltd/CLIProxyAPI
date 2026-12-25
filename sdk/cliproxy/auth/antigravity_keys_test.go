@@ -91,12 +91,12 @@ func TestAntigravityPairingFollowsTheRoleCarriedByTheRequest(t *testing.T) {
 
 	// The attempt boundary refuses on its own, whatever path selected the credential
 	// (Home dispatch, retained sessions, retries), without cooling the credential down.
-	_, err := m.executeAuthorized(roleCtx(ProviderAccessAntigravityOnly), claudeExec, claude, cliproxyexecutor.Request{Model: shared}, cliproxyexecutor.Options{})
+	_, err := m.executeAdmitted(roleCtx(ProviderAccessAntigravityOnly), claudeExec, claude, cliproxyexecutor.Request{Model: shared}, cliproxyexecutor.Options{})
 	if statusOf(err) != http.StatusForbidden || !isRequestScopedError(err) {
-		t.Fatalf("executeAuthorized(paired, claude) = %v; want a request-scoped 403", err)
+		t.Fatalf("executeAdmitted(paired, claude) = %v; want a request-scoped 403", err)
 	}
-	if _, err := m.streamAuthorized(roleCtx(ProviderAccessAntigravityOnly), claudeExec, claude, cliproxyexecutor.Request{Model: shared}, cliproxyexecutor.Options{}); statusOf(err) != http.StatusForbidden {
-		t.Fatalf("streamAuthorized(paired, claude) = %v; want 403", err)
+	if _, err := m.streamAdmitted(roleCtx(ProviderAccessAntigravityOnly), claudeExec, claude, cliproxyexecutor.Request{Model: shared}, cliproxyexecutor.Options{}); statusOf(err) != http.StatusForbidden {
+		t.Fatalf("streamAdmitted(paired, claude) = %v; want 403", err)
 	}
 	if _, err := m.SelectAuth(roleCtx(ProviderAccessAntigravityOnly), "claude", shared, cliproxyexecutor.Options{}); err == nil {
 		t.Fatal("SelectAuth(paired, claude) succeeded; want no Claude credential")
@@ -186,7 +186,7 @@ func TestOneModelAtATimeGatesTheSelectedGroupPerUpstreamModel(t *testing.T) {
 
 	// A stream holds the gate until it is drained.
 	exec.release = make(chan struct{})
-	result, err := m.streamAuthorized(context.Background(), exec, local, cliproxyexecutor.Request{Model: "gate/a"}, cliproxyexecutor.Options{})
+	result, err := m.streamAdmitted(context.Background(), exec, local, cliproxyexecutor.Request{Model: "gate/a"}, cliproxyexecutor.Options{})
 	if err != nil {
 		t.Fatalf("stream: %v", err)
 	}
@@ -206,7 +206,7 @@ func TestOneModelAtATimeGatesTheSelectedGroupPerUpstreamModel(t *testing.T) {
 	exec.panics = true
 	func() {
 		defer func() { _ = recover() }()
-		_, _ = m.streamAuthorized(context.Background(), exec, local, cliproxyexecutor.Request{Model: "gate/a"}, cliproxyexecutor.Options{})
+		_, _ = m.streamAdmitted(context.Background(), exec, local, cliproxyexecutor.Request{Model: "gate/a"}, cliproxyexecutor.Options{})
 	}()
 	release, err = m.acquireOneModel(local, "gate/b")
 	if err != nil {

@@ -108,9 +108,7 @@ func ExchangeAntigravityGrant(ctx context.Context, client *http.Client, refreshT
 	}
 	tokenResp.AccessToken = strings.TrimSpace(tokenResp.AccessToken)
 	if tokenResp.AccessToken == "" {
-		// Return the partial response so a hub-authority caller keeps a rotated refresh_token.
-		tokenResp.RefreshToken = strings.TrimSpace(tokenResp.RefreshToken)
-		return &tokenResp, NewAntigravityGrantError(http.StatusBadGateway, nil, nil, "antigravity token refresh returned empty access_token")
+		return nil, NewAntigravityGrantError(http.StatusBadGateway, nil, nil, "antigravity token refresh returned empty access_token")
 	}
 	if tokenResp.ExpiresIn <= 0 {
 		return nil, NewAntigravityGrantError(http.StatusBadGateway, nil, nil, "antigravity token refresh returned non-positive expires_in")

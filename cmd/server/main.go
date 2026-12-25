@@ -210,10 +210,8 @@ func run() (exitStatus int) {
 	}
 
 	pluginHost := pluginhost.New()
-	bootstrapPluginsEnabled := false
 	if !isDiscoverMode {
 		if bootstrapCfg := loadPluginBootstrapConfig(pluginBootstrapConfigPath(os.Args[1:], DefaultConfigPath)); bootstrapCfg != nil {
-			bootstrapPluginsEnabled = bootstrapCfg.Plugins.Enabled
 			pluginHost.ApplyConfig(context.Background(), bootstrapCfg)
 			pluginHost.RegisterCommandLineFlags(context.Background(), flag.CommandLine)
 		}
@@ -644,16 +642,7 @@ func run() (exitStatus int) {
 		ProxyURL:     loginProxyURL,
 	}
 
-	serviceHost, errPluginHost := servicePluginHost(cfg, pluginHost, bootstrapPluginsEnabled)
-	if errPluginHost != nil {
-		log.Error(errPluginHost)
-		return
-	}
 	commandMode := vertexImport != "" || siwcBind != "" || antigravityLogin || codexLogin || codexDeviceLogin || claudeLogin || kimiLogin || kimiAILogin || xaiLogin || copilotLogin || devinLogin || metaLogin || googleUltraLogin
-	if cfg.HubAuthority != nil && commandMode {
-		log.Error("shared hub logins must use the active hub management API")
-		return
-	}
 	cloudConfigMissing := isCloudDeploy && !configFileExists
 	homeMode := configLoadedFromHome || (cfg != nil && cfg.Home.Enabled)
 	exampleAPIKeySafeMode := shouldEnableExampleAPIKeySafeMode(cfg, commandMode, tuiMode, standalone, cloudConfigMissing, homeMode)
@@ -781,7 +770,7 @@ func run() (exitStatus int) {
 					password = localMgmtPassword
 				}
 
-				cancel, done := cmd.StartServiceBackgroundWithPluginHost(cfg, configFilePath, password, serviceHost, serverOptions...)
+				cancel, done := cmd.StartServiceBackgroundWithPluginHost(cfg, configFilePath, password, pluginHost, serverOptions...)
 
 				client := tui.NewClient(cfg.Port, password)
 				ready := false
@@ -844,7 +833,7 @@ func run() (exitStatus int) {
 			// Start the main proxy service
 			managementasset.StartAutoUpdater(context.Background(), configFilePath)
 			registry.SetLocalModelCatalogs(localModel)
-			if errStart := cmd.StartServiceWithPluginHost(cfg, configFilePath, password, serviceHost, serverOptions...); errStart != nil {
+			if errStart := cmd.StartServiceWithPluginHost(cfg, configFilePath, password, pluginHost, serverOptions...); errStart != nil {
 				if log.StandardLogger().Out != os.Stderr {
 					_, _ = fmt.Fprintf(os.Stderr, "proxy service error: %v\n", errStart)
 				}
@@ -853,21 +842,6 @@ func run() (exitStatus int) {
 		}
 	}
 	return 0
-}
-
-// servicePluginHost returns the plugin host the proxy service may run with.
-// Only an unused bootstrap host may be dropped for guarded mode. Plugins loaded
-// from the local config stay mapped even if a store's final config disables them.
-// Check the original enabled flag, not the host's current snapshot: failed or
-// detached plugins can also leave native code in the process.
-func servicePluginHost(cfg *config.Config, host *pluginhost.Host, bootstrapPluginsEnabled bool) (*pluginhost.Host, error) {
-	if cfg != nil && cfg.HubAuthority != nil {
-		if bootstrapPluginsEnabled || cfg.Plugins.Enabled || cfg.Home.Enabled {
-			return nil, fmt.Errorf("shared hub authority cannot run Home or dynamic plugins (including startup plugins)")
-		}
-		return nil, nil
-	}
-	return host, nil
 }
 
 // resolveManagementBaseURL determines the management API base URL for TUI client mode.

@@ -2150,7 +2150,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 			var resp cliproxyexecutor.Response
 			errExec := errIntercept
 			if errExec == nil {
-				resp, errExec = m.executeAuthorized(execCtx, executor, auth, execReq, execOpts)
+				resp, errExec = m.executeAdmitted(execCtx, executor, auth, execReq, execOpts)
 			}
 			syncActiveAuth()
 			errExec = markUpstreamExecutionAttemptFromContext(execCtx, errExec)
@@ -2177,7 +2177,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 					execCtx = syncMetadataSessionToContext(execCtx, execOpts.Metadata)
 					executionSeq = m.nextExecutionSeq()
 					startRetry := time.Now()
-					resp, errExec = m.executeAuthorized(execCtx, executor, auth, execReq, execOpts)
+					resp, errExec = m.executeAdmitted(execCtx, executor, auth, execReq, execOpts)
 					syncActiveAuth()
 					errExec = markUpstreamExecutionAttemptFromContext(execCtx, errExec)
 					if !executorReportsAntigravityBusinessAttempt(executor) && (errExec == nil || hasUpstreamExecutionAttempt(errExec)) {
@@ -2507,7 +2507,7 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 			var resp cliproxyexecutor.Response
 			errExec := errIntercept
 			if errExec == nil {
-				resp, errExec = m.countAuthorized(execCtx, executor, auth, execReq, execOpts)
+				resp, errExec = m.countAdmitted(execCtx, executor, auth, execReq, execOpts)
 			}
 			syncActiveAuth()
 			errExec = markUpstreamExecutionAttemptFromContext(execCtx, errExec)
@@ -2533,7 +2533,7 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 					execCtx = syncMetadataSessionToContext(execCtx, execOpts.Metadata)
 					executionSeq = m.nextExecutionSeq()
 					startRetry := time.Now()
-					resp, errExec = m.countAuthorized(execCtx, executor, auth, execReq, execOpts)
+					resp, errExec = m.countAdmitted(execCtx, executor, auth, execReq, execOpts)
 					syncActiveAuth()
 					errExec = markUpstreamExecutionAttemptFromContext(execCtx, errExec)
 					if !executorReportsAntigravityBusinessAttempt(executor) && (errExec == nil || hasUpstreamExecutionAttempt(errExec)) {
@@ -3961,9 +3961,6 @@ func (m *Manager) prepareRequestAuthAtVersion(ctx context.Context, executor Prov
 	if !ok {
 		return auth, nil
 	}
-	if err := m.AuthorizeHub(ctx, auth); err != nil {
-		return nil, err
-	}
 
 	return m.prepareRequestAuthInternal(ctx, preparer, auth, expectedEpoch, expectedVersion)
 }
@@ -4615,9 +4612,6 @@ func (m *Manager) InjectCredentials(req *http.Request, authID string) error {
 		return nil
 	}
 	if p, ok := exec.(RequestPreparer); ok && p != nil {
-		if err := m.AuthorizeHub(req.Context(), authClone); err != nil {
-			return err
-		}
 		return m.prepareHTTPRequestWithExecutionAuthRefresh(req, authClone, p)
 	}
 	return nil
@@ -4664,9 +4658,6 @@ func (m *Manager) PrepareHttpRequest(ctx context.Context, auth *Auth, req *http.
 	preparer, ok := exec.(RequestPreparer)
 	if !ok || preparer == nil {
 		return &Error{Code: "not_supported", Message: "executor does not support http request preparation"}
-	}
-	if err := m.AuthorizeHub(req.Context(), auth); err != nil {
-		return err
 	}
 	if err := m.AdmitProvider(req.Context(), auth.Provider); err != nil {
 		return err
@@ -4718,9 +4709,6 @@ func (m *Manager) HttpRequest(ctx context.Context, auth *Auth, req *http.Request
 	exec := m.executorFor(providerKey)
 	if exec == nil {
 		return nil, &Error{Code: "provider_not_found", Message: "executor not registered for provider: " + providerKey}
-	}
-	if err := m.AuthorizeHub(ctx, auth); err != nil {
-		return nil, err
 	}
 	if err := m.AdmitProvider(ctx, auth.Provider); err != nil {
 		return nil, err
@@ -5237,7 +5225,7 @@ func (m *Manager) VerifyInference(ctx context.Context, id, model string) (*Auth,
 
 	for {
 		activeVerifyAuth.Store(auth)
-		streamRes, errStream := m.streamAuthorized(verifyRefreshCtx(execCtx), executor, auth, req, opts)
+		streamRes, errStream := m.streamAdmitted(verifyRefreshCtx(execCtx), executor, auth, req, opts)
 		syncVerifyAuth()
 		if errStream != nil {
 			if errors.Is(errStream, errVerifyCredentialRemoved) {
@@ -5256,7 +5244,7 @@ func (m *Manager) VerifyInference(ctx context.Context, id, model string) (*Auth,
 				opts.Stream = false
 				for {
 					activeVerifyAuth.Store(auth)
-					resp, errExec := m.executeAuthorized(verifyRefreshCtx(execCtx), executor, auth, req, opts)
+					resp, errExec := m.executeAdmitted(verifyRefreshCtx(execCtx), executor, auth, req, opts)
 					syncVerifyAuth()
 					if errExec != nil {
 						if errors.Is(errExec, errVerifyCredentialRemoved) {

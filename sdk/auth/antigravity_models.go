@@ -290,13 +290,12 @@ type AntigravityCloudCodeProbeRequest = antigravity.CloudCodeProbeRequest
 
 // AntigravityModelProbeRequest configures a single-shot fetchAvailableModels probe.
 type AntigravityModelProbeRequest struct {
-	HTTPClient         *http.Client
-	BaseURLs           []string
-	ProxyURL           string
-	AccessToken        string
-	ProjectID          string
-	UserAgent          string
-	TransportDecorator func(http.RoundTripper) http.RoundTripper
+	HTTPClient  *http.Client
+	BaseURLs    []string
+	ProxyURL    string
+	AccessToken string
+	ProjectID   string
+	UserAgent   string
 }
 
 // NewRequest creates the catalog POST without sending it. The caller controls
@@ -344,10 +343,6 @@ func FetchAntigravityAvailableModels(ctx context.Context, req AntigravityModelPr
 			client.Transport = transport
 			defer transport.CloseIdleConnections()
 		}
-	}
-
-	if req.TransportDecorator != nil {
-		client.Transport = req.TransportDecorator(client.Transport)
 	}
 
 	resp, errDo := client.Do(httpReq)

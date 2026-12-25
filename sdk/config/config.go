@@ -23,8 +23,6 @@ const (
 	AntigravityAICodeEndpointModeV1Alpha    = internalconfig.AntigravityAICodeEndpointModeV1Alpha
 )
 
-type HubAuthorityConfig = internalconfig.HubAuthorityConfig
-
 type ModelCatalogs = internalconfig.ModelCatalogs
 
 type ClientConfig = internalconfig.ClientConfig
