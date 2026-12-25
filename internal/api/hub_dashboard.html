@@ -236,6 +236,21 @@ async function api(method, path, body) {
   return json;
 }
 
+function renewal(a) {
+  const err = a.refresh_error || null;
+  const why = err ? [err.code, err.http_status ? `HTTP ${err.http_status}` : ""].filter(Boolean).join(" ") : "";
+  if (a.requires_sign_in) {
+    const exp = time(a.access_token_expires_at);
+    const dead = a.renewal_state === "expired_sign_in_required" || a.unavailable || a.status === "error" || !exp || !future(exp);
+    if (dead) return { tag: "Sign in needed", cls: "bad", text: `Sign in required${why ? ` (${why})` : ""}` };
+    return { tag: `Renew by ${clock(exp)}`, cls: "warn", text: `Working, renew by ${clock(exp)}${why ? ` (${why})` : ""}` };
+  }
+  if (err && a.renewal_state === "retry_scheduled") {
+    return { tag: "", cls: "warn", text: `Renewal retrying${why ? ` (${why})` : ""}` };
+  }
+  return null;
+}
+
 // blocker says why the router will not pick this account now, or null.
 function blocker(a) {
   if (a.disabled) return { text: "Disabled", when: "disabled", cls: "off" };
@@ -367,8 +382,11 @@ function windowHTML(w) {
 }
 
 function factsHTML(r) {
-  const a = r.a, facts = [], b = r.blocker, up = updated(a), err = a.usage && a.usage.error;
+  const a = r.a, facts = [], b = r.blocker, rn = renewal(a);
+  const observed = time((a.usage && a.usage.quota_observed_at) || (a.quota && a.quota.observed_at));
+  const fetched = time(a.usage && a.usage.fetched_at), up = updated(a), err = a.usage && a.usage.error;
   if (b) facts.push(["State", `<span class="${b.cls === "off" ? "" : b.cls}">${esc(b.text)}</span>`]);
+  if (rn) facts.push(["Renewal", `<span class="${rn.cls}">${esc(rn.text)}</span>`]);
   if (plan(a)) facts.push(["Plan", esc(plan(a))]);
   if (a.email && a.email !== rowName(r)) facts.push(["Login", esc(a.email)]);
   if (a.source === "config") facts.push(["Source", "API key in the config file"]);
@@ -387,7 +405,11 @@ function factsHTML(r) {
     if (bucket.success + bucket.failed) last = bucket.time;
   }
   if (ok || failed) facts.push(["Requests", esc([ok ? ok + " served" : "", failed ? failed + " failed" : ""].filter(Boolean).join(", ") + ` · last ${last}`)]);
-  if (up || err) facts.push(["Figures", `${up ? esc(ago(up)) : ""}${err ? `${up ? " · " : ""}<span class="bad">last poll failed: ${esc(err)}</span>` : ""}`]);
+  if (observed && fetched && observed > fetched) {
+    facts.push(["Figures", `traffic ${esc(ago(observed))} · full read ${esc(ago(fetched))}${err ? ` · <span class="bad">last poll failed: ${esc(err)}</span>` : ""}`]);
+  } else if (up || err) {
+    facts.push(["Figures", `${up ? esc(ago(up)) : ""}${err ? `${up ? " · " : ""}<span class="bad">last poll failed: ${esc(err)}</span>` : ""}`]);
+  }
   return facts.length ? `<dl>${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>` : "";
 }
 
@@ -426,9 +448,10 @@ function barsHTML(r) {
 }
 
 function rowHTML(r, isNext) {
-  const a = r.a, b = r.blocker, err = a.usage && a.usage.error;
+  const a = r.a, b = r.blocker, rn = renewal(a), err = a.usage && a.usage.error;
   const tags = [isNext ? '<span class="tag next">Next</span>' : "",
     b && b.tag ? `<span class="tag ${b.cls}">${b.tag}</span>` : "",
+    rn && rn.tag ? `<span class="tag ${rn.cls}" title="${esc(rn.text)}">${esc(rn.tag)}</span>` : "",
     !b && r.spent ? '<span class="tag bad">Spent</span>' : "",
     err ? '<span class="tag bad" title="The last usage poll failed">Poll failed</span>' : "",
     bankTag(a)].join("");

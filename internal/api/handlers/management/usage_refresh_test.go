@@ -13,6 +13,7 @@ import (
 	"time"
 
 	gjson "github.com/MoeForge/moego/ojson"
+	"github.com/gin-gonic/gin"
 	devinauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/devin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
@@ -829,5 +830,187 @@ func TestUsageRefreshClaudeRejectedRefreshRequiresSignInButServes(t *testing.T) 
 	entry := h.buildAuthFileEntry(auth, authFileQuotaContext{v8: true})
 	if entry == nil || entry["requires_sign_in"] != true {
 		t.Fatalf("credential entry requires_sign_in = %v, want true", entry["requires_sign_in"])
+	}
+}
+
+func TestUsageRenewalFailurePreservesRoutingAndHonestTimestamps(t *testing.T) {
+	t.Setenv("MANAGEMENT_PASSWORD", "")
+	now := time.Now().UTC().Truncate(time.Second)
+	pollTime := now.Add(-6 * time.Hour)
+	trafficTime := now.Add(-2 * time.Minute)
+	expiry := now.Add(4 * 24 * time.Hour)
+	resetAt := now.Add(6 * 24 * time.Hour)
+
+	pollCalls := 0
+	original := usageFetchers["codex"]
+	t.Cleanup(func() { usageFetchers["codex"] = original })
+	usageFetchers["codex"] = func(_ context.Context, _ *http.Client, _ *coreauth.Auth, token string) (usageResult, error) {
+		pollCalls++
+		switch token {
+		case "valid-access-1":
+			headers := make(http.Header)
+			headers.Set("X-Codex-Primary-Used-Percent", "56")
+			headers.Set("X-Codex-Primary-Window-Minutes", "10080")
+			headers.Set("X-Codex-Primary-Reset-At", fmt.Sprintf("%d", resetAt.Unix()))
+			return usageResult{plan: "pro", headers: headers}, nil
+		case "fresh":
+			headers := make(http.Header)
+			headers.Set("X-Codex-Primary-Used-Percent", "61")
+			headers.Set("X-Codex-Primary-Window-Minutes", "10080")
+			headers.Set("X-Codex-Primary-Reset-At", fmt.Sprintf("%d", resetAt.Unix()))
+			return usageResult{plan: "pro", headers: headers}, nil
+		default:
+			return usageResult{}, usageHTTPError{status: http.StatusServiceUnavailable}
+		}
+	}
+
+	cfg := &config.Config{AuthDir: t.TempDir()}
+	cfg.Routing.UsageRefresh.Interval = "10m"
+	manager := coreauth.NewManager(nil, nil, nil)
+	executor := &usageRefreshExecutor{refreshRecordExecutor: refreshRecordExecutor{provider: "codex"}}
+	manager.RegisterExecutor(executor)
+	h := NewHandlerWithoutConfigFilePath(cfg, manager)
+
+	// 1. Unexpired invalidated refresh token: real refresh failure keeps the
+	//    account active/in routing, exposes sign_in_required + access_token_expires_at,
+	//    stops full polls without freshening fetched_at, and surfaces newer
+	//    live-traffic quota_observed_at.
+	unexpired := &coreauth.Auth{
+		ID: "codex-auto-pro.json", Provider: "codex", Status: coreauth.StatusActive,
+		FileName: "codex-auto-pro.json", Attributes: map[string]string{"path": "codex-auto-pro.json"},
+		Metadata: map[string]any{
+			"access_token":  "valid-access-1",
+			"refresh_token": "dead-refresh-1",
+			"expired":       expiry.Format(time.RFC3339),
+		},
+	}
+	if _, err := manager.Register(context.Background(), unexpired); err != nil {
+		t.Fatalf("register unexpired: %v", err)
+	}
+	h.refreshUsage(context.Background(), pollTime)
+	if pollCalls != 1 {
+		t.Fatalf("initial pollCalls = %d, want 1", pollCalls)
+	}
+
+	executor.refreshErr = errors.New(`token refresh failed with status 401: {"error":{"code":"refresh_token_invalidated","message":"Your refresh token has been invalidated. Please try signing in again."}}`)
+	if _, err := manager.ForceRefreshAuth(context.Background(), "codex-auto-pro.json"); err == nil {
+		t.Fatal("ForceRefreshAuth unexpectedly succeeded for invalidated refresh token")
+	}
+
+	// Live traffic updates quota headers to 59% hours after the last full poll.
+	liveHeaders := make(http.Header)
+	liveHeaders.Set("X-Codex-Primary-Used-Percent", "59")
+	liveHeaders.Set("X-Codex-Primary-Window-Minutes", "10080")
+	liveHeaders.Set("X-Codex-Primary-Reset-At", fmt.Sprintf("%d", resetAt.Unix()))
+	manager.ObserveQuota("codex-auto-pro.json", liveHeaders, trafficTime)
+
+	// Next refresher tick stops polling but does not freshen fetched_at.
+	h.refreshUsage(context.Background(), now)
+	if pollCalls != 1 {
+		t.Fatalf("pollCalls after terminal refresh = %d, want still 1", pollCalls)
+	}
+	current, _ := manager.GetByID("codex-auto-pro.json")
+	entry := h.buildAuthFileEntry(current, authFileQuotaContext{v8: true})
+	usage := entry["usage"].(gin.H)
+	if entry["status"] != coreauth.StatusActive || entry["unavailable"] != false {
+		t.Fatalf("unexpired invalidated must keep serving: status=%v unavailable=%v", entry["status"], entry["unavailable"])
+	}
+	if entry["requires_sign_in"] != true || entry["next_action"] != "sign_in" || entry["renewal_state"] != coreauth.RenewalStateSignInRequired {
+		t.Fatalf("unexpected renewal fields: requires_sign_in=%v next_action=%v renewal_state=%v", entry["requires_sign_in"], entry["next_action"], entry["renewal_state"])
+	}
+	if entry["access_token_expires_at"] != expiry.Format(time.RFC3339) {
+		t.Fatalf("access_token_expires_at = %v, want %v", entry["access_token_expires_at"], expiry.Format(time.RFC3339))
+	}
+	if refErr, ok := entry["refresh_error"].(gin.H); !ok || refErr["code"] != "refresh_token_invalidated" || refErr["http_status"] != http.StatusUnauthorized {
+		t.Fatalf("refresh_error = %#v, want refresh_token_invalidated / 401", entry["refresh_error"])
+	}
+	if fetched, ok := usage["fetched_at"].(time.Time); !ok || !fetched.Equal(pollTime) {
+		t.Fatalf("usage.fetched_at = %v, want honest poll time %v", usage["fetched_at"], pollTime)
+	}
+	if observed, ok := usage["quota_observed_at"].(time.Time); !ok || !observed.Equal(trafficTime) {
+		t.Fatalf("usage.quota_observed_at = %v, want %v", usage["quota_observed_at"], trafficTime)
+	}
+	if usage["poll_stopped"] != true {
+		t.Fatalf("usage.poll_stopped = %v, want true", usage["poll_stopped"])
+	}
+	if windows := usage["windows"].([]coreauth.UsageWindow); len(windows) == 0 || windows[0].UsedPercent != 59 {
+		t.Fatalf("usage.windows = %+v, want live 59%%", windows)
+	}
+
+	// 2. Good renewal (new refresh + access tokens) clears sign-in state and resumes full usage polling.
+	executor.refreshErr = nil
+	renewedMeta := current.Clone()
+	renewedMeta.Metadata["refresh_token"] = "fresh-refresh-2"
+	if _, err := manager.Update(context.Background(), renewedMeta); err != nil {
+		t.Fatalf("update refresh_token before good renewal: %v", err)
+	}
+	if _, err := manager.ForceRefreshAuth(context.Background(), "codex-auto-pro.json"); err != nil {
+		t.Fatalf("ForceRefreshAuth good renewal: %v", err)
+	}
+	h.refreshUsage(context.Background(), now.Add(time.Minute))
+	if pollCalls != 2 {
+		t.Fatalf("pollCalls after good renewal = %d, want 2", pollCalls)
+	}
+	after, _ := manager.GetByID("codex-auto-pro.json")
+	afterEntry := h.buildAuthFileEntry(after, authFileQuotaContext{v8: true})
+	afterUsage := afterEntry["usage"].(gin.H)
+	if afterEntry["requires_sign_in"] != false || afterEntry["renewal_state"] != coreauth.RenewalStateRenewalVerified || afterEntry["refresh_error"] != nil {
+		t.Fatalf("good renewal did not clear renewal state: requires_sign_in=%v renewal_state=%v refresh_error=%v", afterEntry["requires_sign_in"], afterEntry["renewal_state"], afterEntry["refresh_error"])
+	}
+	if afterEntry["next_action"] != nil {
+		t.Fatalf("next_action after good renewal = %v, want absent", afterEntry["next_action"])
+	}
+	if afterUsage["poll_stopped"] != false {
+		t.Fatalf("poll_stopped after good renewal = %v, want false", afterUsage["poll_stopped"])
+	}
+	if fetched, ok := afterUsage["fetched_at"].(time.Time); !ok || !fetched.Equal(now.Add(time.Minute)) {
+		t.Fatalf("usage.fetched_at after good renewal = %v, want %v", afterUsage["fetched_at"], now.Add(time.Minute))
+	}
+
+	// 3. Expired invalidated refresh token reports expired_sign_in_required and unavailable.
+	expired := &coreauth.Auth{
+		ID: "codex-expired.json", Provider: "codex", Status: coreauth.StatusActive,
+		FileName: "codex-expired.json", Attributes: map[string]string{"path": "codex-expired.json"},
+		Metadata: map[string]any{
+			"access_token":  "expired-access",
+			"refresh_token": "dead-refresh-exp",
+			"expired":       now.Add(-time.Hour).Format(time.RFC3339),
+		},
+	}
+	if _, err := manager.Register(context.Background(), expired); err != nil {
+		t.Fatalf("register expired: %v", err)
+	}
+	executor.refreshErr = errors.New(`token refresh failed with status 401: {"error":{"code":"refresh_token_invalidated","message":"Your refresh token has been invalidated. Please try signing in again."}}`)
+	if _, err := manager.ForceRefreshAuth(context.Background(), "codex-expired.json"); err == nil {
+		t.Fatal("ForceRefreshAuth unexpectedly succeeded for expired invalidated credential")
+	}
+	expGot, _ := manager.GetByID("codex-expired.json")
+	expEntry := h.buildAuthFileEntry(expGot, authFileQuotaContext{v8: true})
+	if expEntry["status"] != coreauth.StatusError || expEntry["unavailable"] != true || expEntry["renewal_state"] != coreauth.RenewalStateExpiredSignInRequired || expEntry["next_action"] != "sign_in" {
+		t.Fatalf("unexpected expired entry: status=%v unavailable=%v renewal_state=%v next_action=%v", expEntry["status"], expEntry["unavailable"], expEntry["renewal_state"], expEntry["next_action"])
+	}
+
+	// 4. Non-auth temporary poll error does not require sign-in or stop polling.
+	transient := &coreauth.Auth{
+		ID: "codex-503.json", Provider: "codex", Status: coreauth.StatusActive,
+		FileName: "codex-503.json", Attributes: map[string]string{"path": "codex-503.json"},
+		Metadata: map[string]any{
+			"access_token":  "transient-access",
+			"refresh_token": "transient-refresh",
+			"expired":       expiry.Format(time.RFC3339),
+		},
+	}
+	if _, err := manager.Register(context.Background(), transient); err != nil {
+		t.Fatalf("register transient: %v", err)
+	}
+	h.refreshUsage(context.Background(), now.Add(2*time.Minute))
+	trGot, _ := manager.GetByID("codex-503.json")
+	trEntry := h.buildAuthFileEntry(trGot, authFileQuotaContext{v8: true})
+	trUsage := trEntry["usage"].(gin.H)
+	if trEntry["requires_sign_in"] != false || trEntry["renewal_state"] == coreauth.RenewalStateSignInRequired || trEntry["renewal_state"] == coreauth.RenewalStateExpiredSignInRequired {
+		t.Fatalf("non-auth 503 wrongly flagged sign-in: requires_sign_in=%v renewal_state=%v", trEntry["requires_sign_in"], trEntry["renewal_state"])
+	}
+	if trUsage["poll_stopped"] != false || trUsage["error"] == nil {
+		t.Fatalf("non-auth 503 usage state wrong: poll_stopped=%v error=%v", trUsage["poll_stopped"], trUsage["error"])
 	}
 }
