@@ -25,9 +25,23 @@ import (
 
 type stubAntigravityUnifiedOAuthService struct {
 	stubAntigravityPKCEOAuthService
-	muUnified   sync.Mutex
-	redirectURI string
-	unifiedCode string
+	muUnified    sync.Mutex
+	redirectURI  string
+	unifiedCode  string
+	consumerCode string
+}
+
+func (s *stubAntigravityUnifiedOAuthService) BuildAuthURLWithPKCE(state, redirectURI, codeChallenge string) string {
+	s.stubAntigravityPKCEOAuthService.BuildAuthURLWithPKCE(state, redirectURI, codeChallenge)
+	return antigravity.NewAntigravityAuth(nil, nil).BuildAuthURLWithPKCE(state, redirectURI, codeChallenge)
+}
+
+func (s *stubAntigravityUnifiedOAuthService) ExchangeCodeForTokensWithPKCE(ctx context.Context, code, redirectURI, codeVerifier string) (*antigravity.TokenResponse, error) {
+	s.muUnified.Lock()
+	s.redirectURI = redirectURI
+	s.consumerCode = code
+	s.muUnified.Unlock()
+	return s.stubAntigravityPKCEOAuthService.ExchangeCodeForTokensWithPKCE(ctx, code, redirectURI, codeVerifier)
 }
 
 func (s *stubAntigravityUnifiedOAuthService) BuildUnifiedAuthURLWithPKCE(state, redirectURI, codeChallenge string) string {
@@ -59,7 +73,9 @@ func (s *stubAntigravityUnifiedOAuthService) ExchangeUnifiedCodeForTokensWithPKC
 	}, nil
 }
 
-func TestStartOAuthV8AntigravityUnifiedDefaultLoopbackFlow(t *testing.T) {
+// The estate issues Consumer logins until no hub build without Unified support
+// can take over or be rolled back to (t44897), even though the service offers both.
+func TestStartOAuthV8AntigravityIssuesConsumerLogin(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	stub := &stubAntigravityUnifiedOAuthService{
@@ -106,18 +122,18 @@ func TestStartOAuthV8AntigravityUnifiedDefaultLoopbackFlow(t *testing.T) {
 		t.Fatalf("parse auth URL: %v", errParse)
 	}
 	q := parsedURL.Query()
-	if q.Get("client_id") != antigravity.UnifiedClientID {
-		t.Fatalf("client_id = %q, want %q", q.Get("client_id"), antigravity.UnifiedClientID)
+	if q.Get("client_id") != antigravity.ClientID {
+		t.Fatalf("client_id = %q, want %q", q.Get("client_id"), antigravity.ClientID)
 	}
 	if q.Get("redirect_uri") != wantRedirect {
 		t.Fatalf("redirect_uri = %q, want %q", q.Get("redirect_uri"), wantRedirect)
 	}
-	if q.Get("scope") != antigravity.FlexibleAPIScope {
-		t.Fatalf("scope = %q, want %q", q.Get("scope"), antigravity.FlexibleAPIScope)
+	if want := strings.Join(antigravity.Scopes, " "); q.Get("scope") != want {
+		t.Fatalf("scope = %q, want %q", q.Get("scope"), want)
 	}
 
 	// Standard WebUI payload: only {provider, redirect_url} without top-level state.
-	cbURL := wantRedirect + "?state=" + url.QueryEscape(startResp.State) + "&code=4/0LoopbackUnifiedCode"
+	cbURL := wantRedirect + "?state=" + url.QueryEscape(startResp.State) + "&code=4/0LoopbackCode"
 	cbBody := `{"provider":"antigravity","redirect_url":"` + cbURL + `"}`
 	cbRec := httptest.NewRecorder()
 	cbReq := httptest.NewRequest(http.MethodPost, "/v8/management/oauth/callback", strings.NewReader(cbBody))
@@ -143,10 +159,10 @@ func TestStartOAuthV8AntigravityUnifiedDefaultLoopbackFlow(t *testing.T) {
 
 	stub.muUnified.Lock()
 	gotRedirect := stub.redirectURI
-	gotCode := stub.unifiedCode
+	gotCode, gotUnified := stub.consumerCode, stub.unifiedCode
 	stub.muUnified.Unlock()
-	if gotRedirect != wantRedirect || gotCode != "4/0LoopbackUnifiedCode" {
-		t.Fatalf("unified exchange got (redirect=%q, code=%q)", gotRedirect, gotCode)
+	if gotRedirect != wantRedirect || gotCode != "4/0LoopbackCode" || gotUnified != "" {
+		t.Fatalf("exchange got (redirect=%q, consumer code=%q, unified code=%q)", gotRedirect, gotCode, gotUnified)
 	}
 
 	expectedFile := filepath.Join(authDir, "antigravity-"+antigravity.LoginAccountBinding("10001")+".json")
@@ -158,8 +174,8 @@ func TestStartOAuthV8AntigravityUnifiedDefaultLoopbackFlow(t *testing.T) {
 	if errUnmarshal := json.Unmarshal(rawSaved, &saved); errUnmarshal != nil {
 		t.Fatalf("unmarshal saved credential: %v", errUnmarshal)
 	}
-	if saved[antigravity.OAuthClientMetadataKey] != antigravity.OAuthClientUnified {
-		t.Fatalf("saved oauth_client = %v, want %q", saved[antigravity.OAuthClientMetadataKey], antigravity.OAuthClientUnified)
+	if antigravity.IsUnifiedOAuthMetadata(saved) {
+		t.Fatalf("saved credential is marked unified: oauth_client = %v", saved[antigravity.OAuthClientMetadataKey])
 	}
 }
 

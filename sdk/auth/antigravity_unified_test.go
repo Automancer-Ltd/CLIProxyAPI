@@ -82,12 +82,14 @@ func TestAntigravityDualClientGrantAndRefresh(t *testing.T) {
 	})
 }
 
-func TestBrowserLoginAntigravityUsesUnifiedClientWithDefaultCallback(t *testing.T) {
+// A session already marked unified still completes with the Unified client.
+func TestBrowserLoginAntigravityCompletesUnifiedSession(t *testing.T) {
 	login, err := BeginBrowserLogin(t.Context(), nil, "antigravity", "state-ag-unified", false)
 	if err != nil {
 		t.Fatalf("BeginBrowserLogin(antigravity) error: %v", err)
 	}
-	parsed, errParse := url.Parse(login.URL)
+	login.SessionData[antigravity.OAuthClientMetadataKey] = antigravity.OAuthClientUnified
+	parsed, errParse := url.Parse(BuildAntigravityUnifiedAuthURLWithPKCE("state-ag-unified", "", "challenge"))
 	if errParse != nil {
 		t.Fatalf("parse login URL: %v", errParse)
 	}
@@ -102,7 +104,7 @@ func TestBrowserLoginAntigravityUsesUnifiedClientWithDefaultCallback(t *testing.
 		t.Fatalf("scope = %q, want %q", q.Get("scope"), antigravity.FlexibleAPIScope)
 	}
 	if q.Get("code_challenge_method") != "S256" || q.Get("code_challenge") == "" {
-		t.Fatalf("missing PKCE S256 in URL: %q", login.URL)
+		t.Fatalf("missing PKCE S256 in URL: %q", parsed)
 	}
 
 	tokenCalls := 0

@@ -69,7 +69,10 @@ func (AntigravityAuthenticator) Login(ctx context.Context, cfg *config.Config, o
 	defer closeAntigravityCallbackServer(srv)
 
 	redirectURI := fmt.Sprintf("http://localhost:%d/oauth-callback", port)
-	authURL := authSvc.BuildUnifiedAuthURLWithPKCE(state, redirectURI, pkceCodes.CodeChallenge)
+	authURL := authSvc.BuildAuthURLWithPKCE(state, redirectURI, pkceCodes.CodeChallenge)
+	if antigravity.IssueUnifiedLogins {
+		authURL = authSvc.BuildUnifiedAuthURLWithPKCE(state, redirectURI, pkceCodes.CodeChallenge)
+	}
 
 	if !opts.NoBrowser {
 		fmt.Println("Opening browser for antigravity authentication")
@@ -161,7 +164,7 @@ waitForCallback:
 	}
 
 	closeAntigravityCallbackServer(srv)
-	return completeAntigravityUnifiedLogin(ctx, authSvc, cbRes.Code, redirectURI, pkceCodes.CodeVerifier)
+	return completeAntigravityLogin(ctx, authSvc, cbRes.Code, redirectURI, pkceCodes.CodeVerifier, antigravity.IssueUnifiedLogins)
 }
 
 func closeAntigravityCallbackServer(srv *http.Server) {
@@ -460,10 +463,6 @@ func CompleteAntigravityUnifiedOAuthWithPKCE(ctx context.Context, code, redirect
 		redirectURI = AntigravityDefaultCallbackURI()
 	}
 	return completeAntigravityLogin(ctx, antigravity.NewAntigravityAuth(nil, httpClient), code, redirectURI, codeVerifier, true)
-}
-
-func completeAntigravityUnifiedLogin(ctx context.Context, authSvc *antigravity.AntigravityAuth, code, redirectURI, codeVerifier string) (*coreauth.Auth, error) {
-	return completeAntigravityLogin(ctx, authSvc, code, redirectURI, codeVerifier, true)
 }
 
 func completeAntigravityLogin(ctx context.Context, authSvc *antigravity.AntigravityAuth, code, redirectURI, codeVerifier string, unified bool) (*coreauth.Auth, error) {

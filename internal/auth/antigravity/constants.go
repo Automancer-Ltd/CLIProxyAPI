@@ -148,3 +148,10 @@ const (
 	AICodeClaimBankedQuotaResetPath = "/v1alpha:claimBankedQuotaReset"
 	BusinessAICodeAPIEndpoint       = "https://businessaicode.googleapis.com"
 )
+
+// IssueUnifiedLogins selects the OAuth client for NEW Antigravity logins. Estate
+// default is false (t44897): hub builds before upstream's Unified support refresh
+// every login with the Consumer client, so a Unified login must not exist while
+// such a build can still take over or be a rollback target. Credentials already
+// marked unified are refreshed with the Unified client either way.
+const IssueUnifiedLogins = false

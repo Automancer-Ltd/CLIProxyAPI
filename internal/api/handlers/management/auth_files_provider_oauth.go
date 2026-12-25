@@ -800,7 +800,9 @@ func (h *Handler) requestAntigravityToken(c *gin.Context, v8Login bool) {
 		pkceCodes       *antigravity.PKCECodes
 	)
 	if v8Login {
-		unifiedSvc, supportsUnified = authSvc.(antigravityUnifiedPKCEOAuthService)
+		if antigravity.IssueUnifiedLogins {
+			unifiedSvc, supportsUnified = authSvc.(antigravityUnifiedPKCEOAuthService)
+		}
 		pkceSvc, supportsPKCE = authSvc.(antigravityPKCEOAuthService)
 		if supportsUnified || supportsPKCE {
 			var errPKCE error

@@ -78,8 +78,11 @@ func BeginBrowserLogin(ctx context.Context, cfg *config.Config, provider, state 
 		setPKCE(pkce.CodeVerifier, pkce.CodeChallenge)
 		redirect := AntigravityDefaultCallbackURI()
 		data["redirect_uri"] = redirect
-		data[antigravity.OAuthClientMetadataKey] = antigravity.OAuthClientUnified
-		login.URL = BuildAntigravityUnifiedAuthURLWithPKCE(state, redirect, pkce.CodeChallenge)
+		login.URL = BuildAntigravityAuthURLWithPKCE(state, redirect, pkce.CodeChallenge)
+		if antigravity.IssueUnifiedLogins {
+			data[antigravity.OAuthClientMetadataKey] = antigravity.OAuthClientUnified
+			login.URL = BuildAntigravityUnifiedAuthURLWithPKCE(state, redirect, pkce.CodeChallenge)
+		}
 	case "xai":
 		pkce, err := codex.GeneratePKCECodes()
 		if err != nil {

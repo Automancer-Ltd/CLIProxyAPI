@@ -74,6 +74,10 @@ covers, move what upstream relocated, and update this list in the same pull requ
   Code pins (t20568); the `antigravity-keys` agy-only client key
   (`access.antigravity-keys`, t15617); the AICode probe publishes nothing after its
   login changed or went away.
+- Antigravity: new logins on every path (command line, management, `BeginBrowserLogin`) use the Consumer client,
+  through `antigravity.IssueUnifiedLogins = false`. Upstream (v8.1.x) issues Unified ones, which a build before that
+  support refreshes with the wrong client. Credentials already marked unified still refresh as Unified. Set it to
+  true, or drop this patch, once no hub can run or roll back to a build older than this merge (t44897).
 - OpenCode Go: a concurrency-limit 429 is a short retry, not quota (#90).
 - OpenAI-compatible: content lists are flattened into `content` and `reasoning_content` (t29368).
 - Devin: pre-header connection resets, and Envoy's 503 for one, retry on the same login; array `type` keywords in tool
