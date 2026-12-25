@@ -282,7 +282,6 @@ func NewServer(cfg *config.Config, authManager *auth.Manager, accessManager *sdk
 	// subscribe-config heartbeat connection is healthy.
 	engine.Use(s.homeHeartbeatMiddleware())
 	// Native hubs run only after the external standby handback has completed.
-	// Shared-mode middleware intercepts this route with its fenced readiness.
 	engine.GET("/hub/ready", func(c *gin.Context) { c.JSON(200, gin.H{"serving": true}) })
 	engine.Use(s.exampleAPIKeySafeModeMiddleware())
 

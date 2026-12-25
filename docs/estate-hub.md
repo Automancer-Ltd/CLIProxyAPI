@@ -17,13 +17,13 @@ history. Upstream's own pull requests still target `dev`.
 
 Resolve conflicts without dropping consume-first routing, pins, holds, the paid-credits guard,
 `/v8/management/credentials/usage`, or `/hub`. [estate-patches.md](estate-patches.md) lists every patch the fork
-carries and why; at each sync, drop the ones upstream now covers and update that list. Keep it current: on
-15 Dec 2026 upstream moved every grant refresh into `sdk/auth`, and the hub-authority rules had to follow them there
-(the list says where each lives now). Two checks catch what a merge hides: every provider HTTP client builder in
-`internal/runtime/executor/helps` must wrap its transport in `GuardHubTransport` (upstream's new Meta client did
-not), and `TestEstateDevinCatalog` fails when upstream adds Devin models, which `devin models list` prices before
-they go in. Enable `git config rerere.enabled true` before resolving, so a restarted merge replays your
-resolutions. Run `go test ./...` with the toolchain in `go.mod`
+carries and why; at each sync, drop the ones upstream now covers and update that list. Keep it current. One
+check catches what a merge hides: `TestEstateDevinCatalog` fails when upstream adds Devin models, which
+`devin models list` prices before they go in. New code that calls `executor.Execute`, `ExecuteStream` or
+`CountTokens` directly in `sdk/cliproxy/auth` must go through `executeAdmitted`, `streamAdmitted` or
+`countAdmitted` (`one_model_gate.go`), or it skips the Antigravity pairing and the one-model gate.
+
+Enable `git config rerere.enabled true` before resolving, so a restarted merge replays your resolutions. Run `go test ./...` with the toolchain in `go.mod`
 on a fleet build host, and compile `./cmd/server`. Authentication changes take the independent
 review route in the lane brief before merge.
 
@@ -156,17 +156,10 @@ so a missing `priority` silently hands an id to whichever group's allowance rese
 
 Native-file failover and its migration/rollback are documented in
 [ops hub-failover.md](https://github.com/Automancer-Ltd/automancer-ops/blob/main/docs/hub-failover.md).
-The one-shot `go run ./cmd/hub-native -config <shared config> -output <new directory>` exporter
-runs only after both old provider processes are disabled and stopped, on their last owner's host.
-It recovers that host's local spool and emits a manifest with active, held, quarantined and disabled
-counts, without account identities. Shared rollback is safe only before the first native refresh;
-afterward fix forward or reauthenticate. Preserve current native files and all old snapshots.
 
 The config watcher watches the containing directory, so both atomic replacement and later
 in-place edits reload without a restart. Confirm `config file changed, reloading` in
-`~/Library/Logs/hub.log`, then verify the changed setting or model registry. Shared
-`hub-authority` mode deliberately disables this watcher; use the coordinated restart procedure
-until native-file mode is installed. A healthy HTTP response alone does not prove a reload.
+`~/Library/Logs/hub.log`, then verify the changed setting or model registry. A healthy HTTP response alone does not prove a reload.
 
 ## Devin catalogue: SWE-2.1 (t17486)
 
@@ -726,7 +719,8 @@ leaked management key meant rotating every key in the estate; now changing the m
   `bl-<lane>-<host>-redacted-...`. The prefix is kept only when it is at most half the key and at least 20 characters
   follow it, so boat-lane still finds its own `bl-` lane keys by lane and host. The HMAC key is random and lives only
   in the hub process, so nobody can test guesses against a placeholder offline; placeholders change when the hub
-  restarts. Values under 8 characters are not treated as keys. A remote `Range` header is ignored, so a download
+  restarts. Values under 8 characters are not treated as keys. `GET /v8/management/config.yaml?raw=true`, upstream's
+  exact-file read, answers a remote caller 403, since a key in a comment or a broken file is unknown to the redaction. A remote `Range` header is ignored, so a download
   cannot split a key across two responses.
 - **Writes take placeholders back.** On the config writes (`PUT /v0/management/config.yaml`, the v0 key lists
   `api-keys`, `*-api-key` and `openai-compatibility`, and v8 `/config`, `/config.yaml` and `/config/<path>`) a known

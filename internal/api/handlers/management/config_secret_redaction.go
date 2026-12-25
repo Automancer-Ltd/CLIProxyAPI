@@ -406,6 +406,13 @@ func (h *Handler) protectConfigSecrets(c *gin.Context) (func(flush bool), bool) 
 	if isLoopbackClient(c) {
 		return func(bool) {}, true
 	}
+	// ?raw=true returns the stored file untouched. The redaction knows only the keys of the loaded
+	// config in their plain spelling, so a key in a comment, in a file that no longer loads or in
+	// an escaped YAML string would leave the hub. The parsed read stays available.
+	if c.Request.Method == http.MethodGet && configV8RawYAMLRequested(c) && strings.HasSuffix(c.FullPath(), "/config.yaml") {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "the raw config file is only available on the hub's own host; read it without ?raw"})
+		return func(bool) {}, false
+	}
 	// A byte range could split a key across two responses, past the redaction.
 	c.Request.Header.Del("Range")
 	h.mu.Lock()

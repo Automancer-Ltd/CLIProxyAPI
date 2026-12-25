@@ -3,7 +3,7 @@
 What this fork carries on top of `router-for-me/CLIProxyAPI`, and why. At each upstream sync, drop what upstream now
 covers, move what upstream relocated, and update this list in the same pull request
 ([estate-hub.md](estate-hub.md), "Upstream updates and m6 releases"). Started 15 Dec 2026 at the sync to upstream
-`466d4c96b` (t35178); the 8 Dec sync (t33727) linked this file without adding it.
+`466d4c96b` (t35178), last synced 25 Dec 2026 to `8dbe34fb5`, v8.1.37 (t44897); the 8 Dec sync (t33727) linked this file without adding it.
 
 ## Routing and accounts
 
@@ -34,22 +34,6 @@ covers, move what upstream relocated, and update this list in the same pull requ
 
 ## Credential safety
 
-- **Hub credential authority** (`internal/hubauth`, opt-in, not active on m6): `RunHubRefresh` at the top of the
-  Claude, Codex, Antigravity, xAI, Meta and Devin refreshes; `GuardHubTransport` on every provider HTTP client.
-  An authority-held login refreshes once and never retries or shares a refresh flight, keeps a rotated refresh token
-  from a partial response, and returns that record with the error.
-  - 15 Dec 2026: upstream moved those refreshes into `sdk/auth` (`codex_grant.go`, `claude_grant.go`,
-    `xai_grant.go`, `meta_grant.go`, `antigravity_grant.go`). The once-only refresh, the partial receipts, and Meta's
-    `subs_usage` record moved with them. Upstream's new `helps.NewMetaHTTPClient` lacked the transport guard;
-    the fork adds it. Upstream also made these refreshes public. `sdk/auth.RefreshCredential` refuses an
-    authority-held login, and `RefreshClaude`, `RefreshCodexOuter`, `RefreshCodexGrants`, `RefreshXAI` and
-    `RefreshMeta` call `cliproxyauth.HubRefreshAllowed`, which passes such a login only inside the authority's own
-    `RunHubRefresh` callback; otherwise a direct SDK call would rotate a one-use grant behind the authority.
-    Upstream's Codex refresh claims a legacy grant in the refresh journal first. The hub path skips that journal
-    (the coordinator keeps its own bookkeeping) and refuses a login that still carries an unresolved legacy claim.
-  - 15 Dec 2026 (t38224): the Antigravity AICode background probe's refresh_token exchange now builds its client
-    through `coreauth.GuardHubTransport` (`sdk/cliproxy/antigravity_models.go`), so a queued probe is refused at
-    dispatch after the authority changes or stops. `TestAICodeProbeTokenExchangeFencedByHubAuthority` proves it.
 - **Codex rejected grant**: a forced refresh that finds only an already-rejected grant answers "sign in again"
   instead of returning the stale token. Upstream's planner covers it only when the grant has a known expiry.
 - **Ineffective-refresh backoff** by remaining validity (t25903).
@@ -80,7 +64,7 @@ covers, move what upstream relocated, and update this list in the same pull requ
   `persistLocked`, `saveConfigAndSnapshotLocked`, `PutConfigYAML` and `ConfigV8` refuse a remote write that sends a
   stored key to a new section or upstream origin, or into a field that does not hold keys, unless the caller sent
   the key itself. Plugin loading settings and plugin installs are loopback-only, and plugin fallback routes run
-  under the same redaction (`ServeProtected`). All in `config_secret_redaction.go`.
+  under the same redaction (`ServeProtected`). Upstream's `?raw=true` read (f31bdc4f4) is loopback-only. All in `config_secret_redaction.go`.
 
 ## Provider behaviour
 
@@ -88,18 +72,24 @@ covers, move what upstream relocated, and update this list in the same pull requ
   the model-probe queue and signature-grant binding fall back to `accessToken`, so legacy records match upstream's
   readiness check (15 Dec 2026; upstream read only `access_token`); TOS deactivation kept, Muse
   Code pins (t20568); the `antigravity-keys` agy-only client key
-  (`access.antigravity-keys`, t15617); a `TransportDecorator` on the model probe.
+  (`access.antigravity-keys`, t15617); the AICode probe publishes nothing after its
+  login changed or went away.
 - OpenCode Go: a concurrency-limit 429 is a short retry, not quota (#90).
 - OpenAI-compatible: content lists are flattened into `content` and `reasoning_content` (t29368).
-- Devin: pre-header connection resets retry on the same login.
+- Devin: pre-header connection resets, and Envoy's 503 for one, retry on the same login; array `type` keywords in tool
+  schemas are rewritten for Gemini models (t44796); quota signals are replaced whole.
+- Claude logins: sign-in and expiry dates are kept (t43992), a re-login matches the stored identity (t43721), and only
+  top-level auth files are listed, so a backup folder never shows as a second seat (t44809).
+- One model at a time (`one-model-at-a-time`): a GPU host's group serves one model until its request ends.
+- A known model with no serving login answers 503 naming the login that is missing.
 - Responses WebSocket: downstream stays open when upstream Codex disconnects; late interrupts after a terminal event
   are refused.
 - Model list: an interceptor cannot add back models the client key may not see (`keepCatalogIDs`).
 
 ## Catalogs
 
-- `estate/devin_models.json` (`models.devin-catalog`): upstream's Devin catalog without paid variants, with limits
-  measured from the Devin CLI. `TestEstateDevinCatalog` lists the omitted ones.
+- `estate/devin_models.json` (`models.devin-catalog`): upstream's Devin catalog without paid variants. Limits follow
+  upstream since 25 Dec 2026, when they matched the Devin CLI. `TestEstateDevinCatalog` lists the omitted ones.
 - The general catalog follows upstream (`models.catalog: ""`) since 15 Dec 2026. The fork copy
   (`estate/models.json`) was deleted then; `estate/README.md` says how to bring one back for a model upstream lacks.
 
@@ -112,6 +102,16 @@ covers, move what upstream relocated, and update this list in the same pull requ
 - `scripts/estate-build.sh` builds both release candidates (15 Dec 2026).
 - `docs/estate-hub.md`, `docs/estate-hub-plan.md`, `docs/t3-code.md`, this file.
 
+## Dropped at the 25 Dec 2026 sync
+
+- **Shared hub credential authority** (`internal/hubauth`, `cmd/hub-native`, `cmd/hub-preflight`, `RunHubRefresh`,
+  `GuardHubTransport` and their seams, about 7,000 lines): retired on 4 Nov 2026 (automancer-ops `docs/questions/hub-direct.md`), used by no
+  host. Files it only wrapped are back to upstream's text, which removed 7 of 22 merge conflicts.
+- **Claude Opus and Sonnet 5.6 support** (`withMissingClaudeBuiltins`, the catalog entries, the request helpers): upstream
+  has it in 9f425eddf, 0a50e3490, bdf1abd31 and 9163c0f07, and both catalog URLs list the models. Our
+  `claude_56_test.go` files pass on upstream's code and stay.
+- **Devin output limits**: upstream's 3802d4961 and 5329abc59.
+
 ## Dropped at the 15 Dec 2026 sync
 
 - Partial cherry-picks of upstream's Persistent mode (PR #102): the merge brings the same commits.
@@ -119,10 +119,9 @@ covers, move what upstream relocated, and update this list in the same pull requ
 
 ## Test changes against upstream
 
-- `internal/runtime/executor/estate_review_regression_test.go` and `sdk/auth/refresh_registry_hub_test.go`: the
-  the two reviews' refresh findings (15 Dec 2026).
+- `internal/runtime/executor/estate_review_regression_test.go`: the reviews' refresh findings (15 Dec 2026).
+- `internal/api/middleware/error_log_finalization_alloc_test.go`: a failure leaves only a summary here (25 Dec 2026).
+- `internal/util/nocopy_invariant_test.go`: records upstream's own hasher scratch copy, which fails this test upstream too.
 
 - `internal/home` `TestEnsureClientsWaitsForPreviousTargetClose`: 10 s instead of 1 s to see `ensureClients`
   continue, which a loaded full-suite run missed (15 Dec 2026).
-- `internal/hubauth` static routes: a forced refresh may be refused (upstream 4481f7901); it must still create no
-  refresh intent.
