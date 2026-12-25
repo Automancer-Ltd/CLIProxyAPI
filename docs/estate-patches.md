@@ -5,6 +5,12 @@ covers, move what upstream relocated, and update this list in the same pull requ
 ([estate-hub.md](estate-hub.md), "Upstream updates and m6 releases"). Started 15 Dec 2026 at the sync to upstream
 `466d4c96b` (t35178), last synced 25 Dec 2026 to `8dbe34fb5`, v8.1.37 (t44897); the 8 Dec sync (t33727) linked this file without adding it.
 
+## Upstream backports
+
+- Claude request headers (25 Dec 2026, upstream `b76f0ac03`): index the body once and reuse the results when
+  selecting Anthropic-Beta values. This avoids repeatedly scanning long tool histories. Drop this entry when
+  the next upstream sync includes the commit.
+
 ## Routing and accounts
 
 - **Consume-first routing** (`routing.strategy: consume-first`): spend the account whose allowance resets soonest,
