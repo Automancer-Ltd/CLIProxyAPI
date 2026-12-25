@@ -78,6 +78,9 @@ covers, move what upstream relocated, and update this list in the same pull requ
   through `antigravity.IssueUnifiedLogins = false`. Upstream (v8.1.x) issues Unified ones, which a build before that
   support refreshes with the wrong client. Credentials already marked unified still refresh as Unified. Set it to
   true, or drop this patch, once no hub can run or roll back to a build older than this merge (t44897).
+  The flag covers our own logins only. A Unified record can still arrive through the exported Unified SDK calls, a
+  stored browser session marked unified, an `OAuthClient` passed to `BuildAntigravityAuthWithTier`, a credential
+  upload, a file placed in the auth folder or a metadata patch: do not use or import one until then.
 - OpenCode Go: a concurrency-limit 429 is a short retry, not quota (#90).
 - OpenAI-compatible: content lists are flattened into `content` and `reasoning_content` (t29368).
 - Devin: pre-header connection resets, and Envoy's 503 for one, retry on the same login; array `type` keywords in tool
@@ -129,3 +132,20 @@ covers, move what upstream relocated, and update this list in the same pull requ
 
 - `internal/home` `TestEnsureClientsWaitsForPreviousTargetClose`: 10 s instead of 1 s to see `ensureClients`
   continue, which a loaded full-suite run missed (15 Dec 2026).
+
+## Audit against upstream, 25 Dec 2026 (t44897)
+
+Every behaviour above was checked against upstream `8dbe34fb5` by running our changed test files on upstream's own code.
+
+- **32 local behaviours: 31 kept, 1 new.** Of our 81 changed test files, 39 do not compile on
+  upstream because the code they call is not there, 16 have a failing test, 22 pass and 4 had nothing to run. A compile
+  failure shows our code is absent upstream, so those groups were also read by hand for an equivalent. The new one is the
+  Consumer login default.
+- **Dropped because upstream now does it (2):** the Opus and Sonnet 5.6 additions (9f425eddf, 0a50e3490, bdf1abd31,
+  9163c0f07), and our own Devin output limits (3802d4961, 5329abc59). Our `TestClaude56*` tests pass on upstream's code.
+- **Partly covered (1, kept):** the Devin model list. Upstream carries the limits; we still leave out the paid-only models.
+- **Dropped because we retired it (1):** the shared hub credential authority, unused since 4 Nov 2026 (about 7,000 lines).
+- The net difference from upstream fell from 287 files and 25,170 added lines to 226 files and 18,295.
+- **Worth offering upstream** (nothing opened): Devin pre-header retry, Devin tool schemas for Gemini models, the legacy
+  Antigravity token alias, the Codex rejected-grant answer, top-level-only auth listing, a default request size limit,
+  and redaction of the raw config read.
