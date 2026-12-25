@@ -19,7 +19,9 @@ covers, move what upstream relocated, and update this list in the same pull requ
   requests only (t8306). The Muse Code relay honours the header too (t20568).
 - **Holds**: an account held in its auth JSON is skipped.
 - **Paid-credits guard**: an account whose included allowance is used up is refused, so the hub never spends paid
-  credits (#26).
+  credits (#26). When all eligible logins are cooling down or spent, 429 cooldown errors and `Retry-After` report the
+  earliest reopening among eligible logins (including spent ones, excluding `pin_only`, held, disabled, and
+  unauthorized/expired logins, respecting both 5h and 7d windows and any longer cooldown past the window reset; t45231).
 - **Lane usage ledger**: `X-CPA-Lane` records token usage per estate lane, read per window.
 
 - **Claude Code only** (`upstream.claude.non-claude-code-clients: serve|watch|refuse`): a gate at the top of
