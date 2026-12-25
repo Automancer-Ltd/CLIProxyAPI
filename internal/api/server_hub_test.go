@@ -52,6 +52,11 @@ func TestHubDashboardContentSecurityPolicy(t *testing.T) {
 	if got := rec.Header().Get("X-Frame-Options"); got != "DENY" {
 		t.Errorf("X-Frame-Options = %q, want DENY", got)
 	}
+	for _, want := range []string{"requires_sign_in", "renewal_state", "access_token_expires_at", "Renew by ", "Sign in needed", "quota_observed_at"} {
+		if !bytes.Contains(hubDashboardHTML, []byte(want)) {
+			t.Errorf("hub dashboard HTML missing renewal/timestamp marker %q", want)
+		}
+	}
 }
 
 // The dashboard trades the management key for a dashboard key and keeps only that.

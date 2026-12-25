@@ -526,6 +526,11 @@ func (h *Handler) usageEntry(auth *coreauth.Auth) gin.H {
 		windows = append(coreauth.QuotaUsageWindows(auth.Quota), record.Windows...)
 	}
 	entry := gin.H{"windows": windows, "attempted_at": record.AttemptedAt, "next_poll_at": record.NextPollAt, "poll_stopped": record.PollStopped, "poll_failures": record.PollFailures}
+	// Expose live traffic quota observation separately so fetched_at stays the
+	// honest timestamp of the last successful full usage poll.
+	if coreauth.ProviderSupportsQuotaObservation(auth.Provider) && !auth.Quota.ObservedAt.IsZero() && !(strings.EqualFold(auth.Provider, "devin") && len(record.Windows) > 0) {
+		entry["quota_observed_at"] = auth.Quota.ObservedAt
+	}
 	if record.Plan != "" {
 		entry["plan"] = record.Plan
 	} else if plan := auth.Quota.Signals["plan"]; plan != "" {
