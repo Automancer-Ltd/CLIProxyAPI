@@ -10,7 +10,7 @@ covers, move what upstream relocated, and update this list in the same pull requ
 - **Consume-first routing** (`routing.strategy: consume-first`): spend the account whose allowance resets soonest,
   by the shared pace law (t30857). Session affinity keeps a conversation on its account.
 - **Pins and groups**: the `X-CPA-Account` header names an account or group; `pin_only` credentials serve pinned
-  requests only (t8306).
+  requests only (t8306). The Muse Code relay honours the header too (t20568).
 - **Holds**: an account held in its auth JSON is skipped.
 - **Paid-credits guard**: an account whose included allowance is used up is refused, so the hub never spends paid
   credits (#26).
@@ -37,8 +37,8 @@ covers, move what upstream relocated, and update this list in the same pull requ
 - **Codex rejected grant**: a forced refresh that finds only an already-rejected grant answers "sign in again"
   instead of returning the stale token. Upstream's planner covers it only when the grant has a known expiry.
 - **Ineffective-refresh backoff** by remaining validity (t25903).
-- **Native-file failover**: config watching and the standby's credential mirror (#61, automancer-ops
-  `docs/hub-failover.md`).
+- **Portable auth folder** (`internal/config/config_yaml.go`): a config save keeps `~` in `auth-dir`, so the config mirrored
+  to a backup hub still points at that host's folder (#61, automancer-ops `docs/hub-failover.md`).
 
 - **Request size limits** (t43303; [estate-hub.md](estate-hub.md), "Request size limits"): `max-request-body-bytes: 0`
   means 128 MiB here, not upstream's "no limit" (`EffectiveMaxRequestBodyBytes`); the zstd request decoder's window is
@@ -70,8 +70,7 @@ covers, move what upstream relocated, and update this list in the same pull requ
 
 - Antigravity: the executor reads stored tokens with `AntigravityAccessToken` (request and 401-recovery paths), and
   the model-probe queue and signature-grant binding fall back to `accessToken`, so legacy records match upstream's
-  readiness check (15 Dec 2026; upstream read only `access_token`); TOS deactivation kept, Muse
-  Code pins (t20568); the `antigravity-keys` agy-only client key
+  readiness check (15 Dec 2026; upstream read only `access_token`); the `antigravity-keys` agy-only client key
   (`access.antigravity-keys`, t15617); the AICode probe publishes nothing after its
   login changed or went away.
 - Antigravity: new logins on every path (command line, management, `BeginBrowserLogin`) use the Consumer client,
@@ -89,8 +88,6 @@ covers, move what upstream relocated, and update this list in the same pull requ
   top-level auth files are listed, so a backup folder never shows as a second seat (t44809).
 - One model at a time (`one-model-at-a-time`): a GPU host's group serves one model until its request ends.
 - A known model with no serving login answers 503 naming the login that is missing.
-- Responses WebSocket: downstream stays open when upstream Codex disconnects; late interrupts after a terminal event
-  are refused.
 - Model list: an interceptor cannot add back models the client key may not see (`keepCatalogIDs`).
 
 ## Catalogs
@@ -135,12 +132,15 @@ covers, move what upstream relocated, and update this list in the same pull requ
 
 ## Audit against upstream, 25 Dec 2026 (t44897)
 
-Every behaviour above was checked against upstream `8dbe34fb5` by running our changed test files on upstream's own code.
+Checked against upstream `8dbe34fb5` two ways: the remaining code difference, and our changed test files run on upstream's
+own code. The first version of this section said 32 behaviours; that count was wrong.
 
-- **32 local behaviours: 31 kept, 1 new.** Of our 81 changed test files, 39 do not compile on
-  upstream because the code they call is not there, 16 have a failing test, 22 pass and 4 had nothing to run. A compile
-  failure shows our code is absent upstream, so those groups were also read by hand for an equivalent. The new one is the
-  Consumer login default.
+- **28 local behaviours remain: 27 kept, 1 new** (the Consumer login default). Counted as the entries above, without the CI
+  and docs ones and the general catalog. Each has local code that upstream lacks, read in the diff.
+- Of our 81 changed test files, 39 do not compile on upstream because the code they call is not there, 16 have a failing
+  test, 22 pass and 4 had nothing to run. Those that pass are extra tests of upstream behaviour, not proof of a patch.
+- **Removed from this list because no local code was left (3), upstream does them:** the Responses WebSocket staying open
+  when Codex disconnects, config reload after an atomic file replacement, and Antigravity TOS deactivation.
 - **Dropped because upstream now does it (2):** the Opus and Sonnet 5.6 additions (9f425eddf, 0a50e3490, bdf1abd31,
   9163c0f07), and our own Devin output limits (3802d4961, 5329abc59). Our `TestClaude56*` tests pass on upstream's code.
 - **Partly covered (1, kept):** the Devin model list. Upstream carries the limits; we still leave out the paid-only models.
