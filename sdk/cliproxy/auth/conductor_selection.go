@@ -231,6 +231,15 @@ func (e authSelectionEligibility) disallowsForImageGeneration(auth *Auth) bool {
 }
 
 func (e authSelectionEligibility) allows(auth *Auth, model string) bool {
+	now := time.Now()
+	if !e.allowsIgnoringSpent(auth, model, now) {
+		return false
+	}
+	_, spent := authIncludedSpentUntil(auth, now)
+	return !spent
+}
+
+func (e authSelectionEligibility) allowsIgnoringSpent(auth *Auth, model string, now time.Time) bool {
 	if auth == nil {
 		return false
 	}
@@ -249,11 +258,7 @@ func (e authSelectionEligibility) allows(auth *Auth, model string) bool {
 	if !e.providerAccess.AllowsProvider(auth.Provider) {
 		return false
 	}
-	now := time.Now()
 	if _, held := authHoldUntil(auth, now); held {
-		return false
-	}
-	if _, spent := authIncludedSpentUntil(auth, now); spent {
 		return false
 	}
 	if e.disallowFreeAuth && isFreeCodexAuth(auth) {
@@ -263,6 +268,160 @@ func (e authSelectionEligibility) allows(auth *Auth, model string) bool {
 		return false
 	}
 	return auth.allowsModelProtocol(model, e.decisions)
+}
+
+func isDeadOrUnauthorizedForCooldown(auth *Auth) bool {
+	if auth == nil {
+		return true
+	}
+	if hasUnauthorizedAuthFailure(auth) || hasDisabledInvalidGrantFailure(auth) {
+		return true
+	}
+	if auth.Status == StatusError && auth.LastError != nil {
+		if auth.LastError.StatusCode() == http.StatusUnauthorized || strings.EqualFold(auth.LastError.Code, "unauthorized") {
+			return true
+		}
+		if isInvalidGrantResultError(auth.LastError) || isInvalidGrantErrorMessage(auth.LastError.Message) || isInvalidGrantErrorMessage(auth.LastError.Code) {
+			return true
+		}
+	}
+	return false
+}
+
+// spentCooldownReopenAt returns when a credential excluded by the paid-credits
+// guard becomes eligible again, excluding disabled, unauthorized, token-expired,
+// or otherwise non-cooldown-blocked credentials. When the credential also carries
+// an active cooldown past its included-window reset, the later deadline wins.
+func spentCooldownReopenAt(ctx context.Context, auth *Auth, checkModel string, now time.Time, clientHeaders ...http.Header) (time.Time, bool) {
+	spentUntil, spent := authIncludedSpentUntil(auth, now)
+	if !spent || isAuthDisabled(auth) || isDeadOrUnauthorizedForCooldown(auth) {
+		return time.Time{}, false
+	}
+	blocked, reason, next := isAuthBlockedForModelForRequest(ctx, auth, checkModel, now, clientHeaders...)
+	if blocked {
+		if reason != blockReasonCooldown {
+			return time.Time{}, false
+		}
+		if next.After(spentUntil) {
+			return next, true
+		}
+	}
+	return spentUntil, true
+}
+
+// earliestSpentReopenLocked finds the earliest reopening instant among
+// credentials excluded only by the paid-credits guard (authIncludedSpentUntil),
+// preserving pin_only, hold, disabled, unauthorized, token-expiry, and
+// protocol/model eligibility filters.
+func (m *Manager) earliestSpentReopenLocked(
+	ctx context.Context,
+	providers []string,
+	model string,
+	opts cliproxyexecutor.Options,
+	now time.Time,
+) (time.Time, string, bool) {
+	if m == nil {
+		return time.Time{}, "", false
+	}
+	eligibility := authSelectionEligibilityForRequest(ctx, opts)
+	pinnedAuthID := pinnedAuthIDFromMetadata(opts.Metadata)
+	providerSet := make(map[string]struct{}, len(providers))
+	for _, p := range providers {
+		if norm := canonicalSchedulingProvider(p); norm != "" && norm != "mixed" {
+			providerSet[norm] = struct{}{}
+		}
+	}
+	registryRef := registry.GetGlobalRegistry()
+	trimmedModel := strings.TrimSpace(model)
+	excludeZeroWeight := selectorExcludesZeroWeight(m.selector)
+	var earliest time.Time
+	var earliestProvider string
+	for _, candidate := range m.auths {
+		if isAuthDisabled(candidate) {
+			continue
+		}
+		if excludeZeroWeight && authWeight(candidate) <= 0 {
+			continue
+		}
+		rawProvider := executorKeyFromAuth(candidate)
+		providerKey := canonicalSchedulingProvider(rawProvider)
+		if providerKey == "" {
+			continue
+		}
+		if len(providerSet) > 0 {
+			if _, match := providerSet[providerKey]; !match {
+				continue
+			}
+		}
+		if _, hasExec := m.executorLocked(rawProvider); !hasExec {
+			if _, hasNormExec := m.executorLocked(providerKey); !hasNormExec {
+				continue
+			}
+		}
+		if pinnedAuthID != "" && candidate.ID != pinnedAuthID {
+			continue
+		}
+		if !eligibility.allowsIgnoringSpent(candidate, model, now) {
+			continue
+		}
+		if trimmedModel != "" && !m.authSupportsRouteModel(registryRef, candidate, model) {
+			continue
+		}
+		checkModel := m.selectionModelForAuth(candidate, model)
+		reopenAt, okReopen := spentCooldownReopenAt(ctx, candidate, checkModel, now, opts.Headers)
+		if !okReopen || !reopenAt.After(now) {
+			continue
+		}
+		if earliest.IsZero() || reopenAt.Before(earliest) {
+			earliest = reopenAt
+			earliestProvider = providerKey
+		}
+	}
+	return earliest, earliestProvider, !earliest.IsZero()
+}
+
+// clampCooldownErrorWithSpentLocked ensures a 429 cooldown error (or an
+// auth_not_found caused solely by all eligible credentials being spent under the
+// paid-credits guard) reports the earliest reopening among all eligible logins,
+// including spent ones.
+func (m *Manager) clampCooldownErrorWithSpentLocked(
+	ctx context.Context,
+	providers []string,
+	model string,
+	opts cliproxyexecutor.Options,
+	now time.Time,
+	err error,
+) error {
+	if m == nil || err == nil {
+		return err
+	}
+	var cooldown *modelCooldownError
+	if errors.As(err, &cooldown) && cooldown != nil {
+		reopenAt, reopenProvider, ok := m.earliestSpentReopenLocked(ctx, providers, model, opts, now)
+		if !ok {
+			return err
+		}
+		spentResetIn := reopenAt.Sub(now)
+		if cooldown.resetIn <= 0 || spentResetIn < cooldown.resetIn {
+			// Clear the cooling credential's unified signals so headers reflect
+			// the earlier spent reopening cleanly instead of stale headers.
+			claudeCooldown := cooldown.claudeCooldown || isClaudeCooldownProvider(reopenProvider)
+			return newModelCooldownErrorForCandidates(cooldown.model, cooldown.provider, spentResetIn, cooldown.cause, claudeCooldown, nil)
+		}
+		return err
+	}
+	if isAuthNotFoundError(err) && !isUnboundKeepaliveError(err) {
+		reopenAt, reopenProvider, ok := m.earliestSpentReopenLocked(ctx, providers, model, opts, now)
+		if !ok {
+			return err
+		}
+		providerForError := ""
+		if len(providers) == 1 && canonicalSchedulingProvider(providers[0]) != "mixed" {
+			providerForError = reopenProvider
+		}
+		return newModelCooldownErrorForCandidates(model, providerForError, reopenAt.Sub(now), nil, isClaudeCooldownProvider(reopenProvider), nil)
+	}
+	return err
 }
 
 // DecisionsProvidersForModel resolves the public name against each credential's own routes.
@@ -2823,8 +2982,12 @@ func (m *Manager) pickNextLegacy(ctx context.Context, provider, model string, op
 	isAntigravityKeepalive := !isCountTokensOperationMetadata(opts.Metadata) && cliproxysession.IsAntigravityPromptCacheKeepalivePayload(opts.OriginalRequest) && hasAntigravityProvider([]string{provider})
 	canInspectUnavailableAffinity := hasAffinity && affinitySelector != nil && (affinitySelector.rebindNeverForModel(model) || isAntigravityKeepalive) && (!pluginSchedulerActive || isAntigravityKeepalive)
 	if len(candidates) == 0 && !canInspectUnavailableAffinity {
+		errNoCand := m.clampCooldownErrorWithSpentLocked(ctx, []string{provider}, model, opts, time.Now(), eligibility.noCandidateError(tried, skippedImageGenDisabled))
 		m.mu.RUnlock()
-		return nil, nil, eligibility.noCandidateError(tried, skippedImageGenDisabled)
+		if isAuthUnavailableError(errNoCand) {
+			m.warnLogAuthUnavailable(ctx, []string{provider}, model, opts, tried, errNoCand)
+		}
+		return nil, nil, errNoCand
 	}
 	now := time.Now()
 	var (
@@ -2835,6 +2998,7 @@ func (m *Manager) pickNextLegacy(ctx context.Context, provider, model string, op
 	if len(candidates) > 0 {
 		available, selectorAuths, errAvailable = m.availableAuthsForSelector(ctx, selector, candidates, provider, model, now, schedulerAcross, opts.Headers)
 		if errAvailable != nil && !canInspectUnavailableAffinity {
+			errAvailable = m.clampCooldownErrorWithSpentLocked(ctx, []string{provider}, model, opts, now, errAvailable)
 			m.mu.RUnlock()
 			m.warnLogAuthUnavailable(ctx, []string{provider}, model, opts, tried, errAvailable)
 			return nil, nil, errAvailable
@@ -2878,6 +3042,7 @@ func (m *Manager) pickNextLegacy(ctx context.Context, provider, model string, op
 			m.mu.RLock()
 			_, selectorAuths, errAvailable = m.availableAuthsForSelector(ctx, selector, candidates, provider, model, now, schedulerAcross, opts.Headers)
 			if errAvailable != nil {
+				errAvailable = m.clampCooldownErrorWithSpentLocked(ctx, []string{provider}, model, opts, now, errAvailable)
 				m.mu.RUnlock()
 				m.warnLogAuthUnavailable(ctx, []string{provider}, model, opts, effectiveTried, errAvailable)
 				return nil, nil, errAvailable
@@ -2958,6 +3123,9 @@ func (m *Manager) pickNextLegacy(ctx context.Context, provider, model string, op
 			if isBuiltInSelector(selector) {
 				errPick = restoreModelCooldownErrorModel(errPick, model)
 			}
+			m.mu.RLock()
+			errPick = m.clampCooldownErrorWithSpentLocked(ctx, []string{provider}, model, opts, time.Now(), errPick)
+			m.mu.RUnlock()
 			m.warnLogAuthUnavailable(ctx, []string{provider}, model, opts, effectiveTried, errPick)
 			return nil, nil, errPick
 		}
@@ -3206,6 +3374,9 @@ func (m *Manager) pickNext(ctx context.Context, provider, model string, opts cli
 		selected, errPick = m.scheduler.pickSingle(ctx, provider, model, opts, tried)
 	}
 	if errPick != nil {
+		m.mu.RLock()
+		errPick = m.clampCooldownErrorWithSpentLocked(ctx, []string{provider}, model, opts, time.Now(), errPick)
+		m.mu.RUnlock()
 		m.warnLogAuthUnavailable(ctx, []string{provider}, model, opts, tried, errPick)
 		return nil, nil, errPick
 	}
@@ -3394,8 +3565,12 @@ func (m *Manager) pickNextMixedLegacy(ctx context.Context, providers []string, m
 	isAntigravityKeepalive := !isCountTokensOperationMetadata(opts.Metadata) && cliproxysession.IsAntigravityPromptCacheKeepalivePayload(opts.OriginalRequest) && hasAntigravityProvider(providers)
 	canInspectUnavailableAffinity := hasAffinity && affinitySelector != nil && (affinitySelector.rebindNeverForModel(model) || isAntigravityKeepalive) && (!pluginSchedulerActive || isAntigravityKeepalive)
 	if len(candidates) == 0 && !canInspectUnavailableAffinity {
+		errNoCand := m.clampCooldownErrorWithSpentLocked(ctx, providers, model, opts, time.Now(), eligibility.noCandidateError(tried, skippedImageGenDisabled))
 		m.mu.RUnlock()
-		return nil, nil, "", eligibility.noCandidateError(tried, skippedImageGenDisabled)
+		if isAuthUnavailableError(errNoCand) {
+			m.warnLogAuthUnavailable(ctx, providers, model, opts, tried, errNoCand)
+		}
+		return nil, nil, "", errNoCand
 	}
 	now := time.Now()
 	var (
@@ -3406,6 +3581,7 @@ func (m *Manager) pickNextMixedLegacy(ctx context.Context, providers []string, m
 	if len(candidates) > 0 {
 		available, selectorAuths, errAvailable = m.availableAuthsForSelector(ctx, selector, candidates, "mixed", model, now, schedulerAcross, opts.Headers)
 		if errAvailable != nil && !canInspectUnavailableAffinity {
+			errAvailable = m.clampCooldownErrorWithSpentLocked(ctx, providers, model, opts, now, errAvailable)
 			m.mu.RUnlock()
 			m.warnLogAuthUnavailable(ctx, providers, model, opts, tried, errAvailable)
 			return nil, nil, "", errAvailable
@@ -3449,6 +3625,7 @@ func (m *Manager) pickNextMixedLegacy(ctx context.Context, providers []string, m
 			m.mu.RLock()
 			_, selectorAuths, errAvailable = m.availableAuthsForSelector(ctx, selector, candidates, "mixed", model, now, schedulerAcross, opts.Headers)
 			if errAvailable != nil {
+				errAvailable = m.clampCooldownErrorWithSpentLocked(ctx, providers, model, opts, now, errAvailable)
 				m.mu.RUnlock()
 				m.warnLogAuthUnavailable(ctx, providers, model, opts, effectiveTried, errAvailable)
 				return nil, nil, "", errAvailable
@@ -3554,6 +3731,9 @@ func (m *Manager) pickNextMixedLegacy(ctx context.Context, providers []string, m
 			if isBuiltInSelector(selector) {
 				errPick = restoreModelCooldownErrorModel(errPick, model)
 			}
+			m.mu.RLock()
+			errPick = m.clampCooldownErrorWithSpentLocked(ctx, providers, model, opts, time.Now(), errPick)
+			m.mu.RUnlock()
 			m.warnLogAuthUnavailable(ctx, providers, model, opts, effectiveTried, errPick)
 			return nil, nil, "", errPick
 		}
@@ -3652,6 +3832,9 @@ func (m *Manager) pickNextMixed(ctx context.Context, providers []string, model s
 		selected, providerKey, errPick = m.scheduler.pickMixed(ctx, eligibleProviders, model, opts, tried)
 	}
 	if errPick != nil {
+		m.mu.RLock()
+		errPick = m.clampCooldownErrorWithSpentLocked(ctx, eligibleProviders, model, opts, time.Now(), errPick)
+		m.mu.RUnlock()
 		m.warnLogAuthUnavailable(ctx, eligibleProviders, model, opts, tried, errPick)
 		return nil, nil, "", errPick
 	}
@@ -3817,10 +4000,21 @@ func (m *Manager) inspectPoolAvailabilityForModelAt(
 		if pinnedAuthID != "" && candidate.ID != pinnedAuthID {
 			continue
 		}
-		if !eligibility.allows(candidate, model) {
+		if !eligibility.allowsIgnoringSpent(candidate, model, now) {
 			continue
 		}
 		if trimmedModel != "" && !m.authSupportsRouteModel(registryRef, candidate, model) {
+			continue
+		}
+		checkModel := m.selectionModelForAuth(candidate, model)
+		if _, spent := authIncludedSpentUntil(candidate, now); spent {
+			if reopenAt, okReopen := spentCooldownReopenAt(ctx, candidate, checkModel, now, opts.Headers); okReopen {
+				snap.totalCandidates++
+				snap.hasQuotaCooldown = true
+				if reopenAt.After(now) && (snap.earliest.IsZero() || reopenAt.Before(snap.earliest)) {
+					snap.earliest = reopenAt
+				}
+			}
 			continue
 		}
 		snap.totalCandidates++
@@ -3832,7 +4026,6 @@ func (m *Manager) inspectPoolAvailabilityForModelAt(
 		if isOther {
 			snap.otherCandidates++
 		}
-		checkModel := m.selectionModelForAuth(candidate, model)
 		blocked, reason, next := isAuthBlockedForModelForRequest(ctx, candidate, checkModel, now, opts.Headers)
 		if !blocked {
 			snap.hasUnblocked = true
@@ -4049,7 +4242,18 @@ func (m *Manager) warnLogAuthUnavailable(ctx context.Context, providers []string
 		if pinnedAuthID != "" && candidate.ID != pinnedAuthID {
 			continue
 		}
-		if !eligibility.allows(candidate, model) {
+		if !eligibility.allowsIgnoringSpent(candidate, model, now) {
+			continue
+		}
+		if model != "" && !m.authSupportsRouteModel(registryRef, candidate, model) {
+			continue
+		}
+		checkModel := m.selectionModelForAuth(candidate, model)
+		if _, spent := authIncludedSpentUntil(candidate, now); spent {
+			if reopenAt, okReopen := spentCooldownReopenAt(ctx, candidate, checkModel, now, opts.Headers); okReopen {
+				totalCandidates++
+				coolingSummaries = append(coolingSummaries, authCoolingSummary(candidate, checkModel, reopenAt, now))
+			}
 			continue
 		}
 		if tried != nil {
@@ -4057,11 +4261,7 @@ func (m *Manager) warnLogAuthUnavailable(ctx context.Context, providers []string
 				continue
 			}
 		}
-		if model != "" && !m.authSupportsRouteModel(registryRef, candidate, model) {
-			continue
-		}
 		totalCandidates++
-		checkModel := m.selectionModelForAuth(candidate, model)
 		blocked, reason, next := isAuthBlockedForModelForRequest(ctx, candidate, checkModel, now, opts.Headers)
 		if blocked && reason == blockReasonCooldown {
 			coolingSummaries = append(coolingSummaries, authCoolingSummary(candidate, checkModel, next, now))
