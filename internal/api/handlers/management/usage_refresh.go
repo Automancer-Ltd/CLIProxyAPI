@@ -439,20 +439,32 @@ func (h *Handler) pollUsage(ctx context.Context, auth *coreauth.Auth, fetch usag
 }
 
 func completeAccountUsageRead(auth *coreauth.Auth, result usageResult) bool {
-	if auth == nil || len(result.headers) == 0 {
+	if auth == nil || result.partial || len(result.headers) == 0 {
 		return false
 	}
 	kind := usageKind(auth)
-	var required []string
+	var required []struct{ used, reset, resetAfter string }
 	if kind == "codex" {
-		required = []string{"X-Codex-Primary-Used-Percent", "X-Codex-Secondary-Used-Percent"}
+		required = []struct{ used, reset, resetAfter string }{
+			{"X-Codex-Primary-Used-Percent", "X-Codex-Primary-Reset-At", "X-Codex-Primary-Reset-After-Seconds"},
+			{"X-Codex-Secondary-Used-Percent", "X-Codex-Secondary-Reset-At", "X-Codex-Secondary-Reset-After-Seconds"},
+		}
 	} else if kind == "claude" {
-		required = []string{"Anthropic-Ratelimit-Unified-5h-Utilization", "Anthropic-Ratelimit-Unified-7d-Utilization"}
+		required = []struct{ used, reset, resetAfter string }{
+			{"Anthropic-Ratelimit-Unified-5h-Utilization", "Anthropic-Ratelimit-Unified-5h-Reset", ""},
+			{"Anthropic-Ratelimit-Unified-7d-Utilization", "Anthropic-Ratelimit-Unified-7d-Reset", ""},
+		}
 	} else {
 		return false
 	}
-	for _, key := range required {
-		if strings.TrimSpace(result.headers.Get(key)) == "" {
+	for _, window := range required {
+		if strings.TrimSpace(result.headers.Get(window.used)) == "" ||
+			(strings.TrimSpace(result.headers.Get(window.reset)) == "" && (window.resetAfter == "" || strings.TrimSpace(result.headers.Get(window.resetAfter)) == "")) {
+			return false
+		}
+	}
+	for _, window := range result.windows {
+		if window.ResetAt.IsZero() || window.UsedPercent < 0 || window.UsedPercent >= 100 {
 			return false
 		}
 	}

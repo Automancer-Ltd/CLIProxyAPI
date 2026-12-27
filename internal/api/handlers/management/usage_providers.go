@@ -48,6 +48,7 @@ type usageResult struct {
 	plan    string
 	windows []coreauth.UsageWindow
 	headers http.Header
+	partial bool
 	// signals are quota signals in the credential's own format (Devin), observed like headers.
 	signals map[string]string
 	balance *usageBalance
@@ -294,15 +295,20 @@ func parseClaudeUsage(body gjson.Result) usageResult {
 	for _, window := range []struct{ key, name string }{{"five_hour", "5h"}, {"seven_day", "7d"}} {
 		value := body.Get(window.key)
 		reset := usageTime(value.Get("resets_at"))
-		if !value.IsObject() || reset.IsZero() {
+		utilization := value.Get("utilization")
+		if !value.IsObject() || !utilization.Exists() || reset.IsZero() {
 			continue
 		}
 		prefix := "anthropic-ratelimit-unified-" + window.name + "-"
-		result.headers.Set(prefix+"utilization", formatUsageFloat(value.Get("utilization").Float()/100))
+		result.headers.Set(prefix+"utilization", formatUsageFloat(utilization.Float()/100))
 		result.headers.Set(prefix+"reset", strconv.FormatInt(reset.Unix(), 10))
 	}
 	for _, window := range []struct{ key, label string }{{"seven_day_opus", "Opus"}, {"seven_day_sonnet", "Sonnet"}} {
 		if value := body.Get(window.key); value.IsObject() {
+			if !value.Get("utilization").Exists() || usageTime(value.Get("resets_at")).IsZero() {
+				result.partial = true
+				continue
+			}
 			result.windows = append(result.windows, coreauth.UsageWindow{Label: window.label, UsedPercent: value.Get("utilization").Float(),
 				WindowMinutes: usageWeekMinutes, ResetAt: usageTime(value.Get("resets_at"))})
 		}
@@ -310,6 +316,10 @@ func parseClaudeUsage(body gjson.Result) usageResult {
 	for _, limit := range body.Get("limits").Array() {
 		name := strings.TrimSpace(limit.Get("scope.model.display_name").String())
 		if limit.Get("kind").String() != "weekly_scoped" || name == "" || strings.EqualFold(name, "all models") {
+			continue
+		}
+		if !limit.Get("percent").Exists() || usageTime(limit.Get("resets_at")).IsZero() {
+			result.partial = true
 			continue
 		}
 		result.windows = append(result.windows, coreauth.UsageWindow{Label: name + " only", UsedPercent: limit.Get("percent").Float(),
@@ -324,10 +334,11 @@ func parseCodexUsage(body gjson.Result) usageResult {
 	result := usageResult{plan: body.Get("plan_type").String(), headers: http.Header{}}
 	for _, window := range []struct{ key, prefix string }{{"primary_window", "x-codex-primary-"}, {"secondary_window", "x-codex-secondary-"}} {
 		value := body.Get("rate_limit." + window.key)
-		if !value.IsObject() {
+		usedPercent := value.Get("used_percent")
+		if !value.IsObject() || !usedPercent.Exists() {
 			continue
 		}
-		result.headers.Set(window.prefix+"used-percent", formatUsageFloat(value.Get("used_percent").Float()))
+		result.headers.Set(window.prefix+"used-percent", formatUsageFloat(usedPercent.Float()))
 		if seconds := value.Get("limit_window_seconds").Float(); seconds > 0 {
 			result.headers.Set(window.prefix+"window-minutes", formatUsageFloat(seconds/60))
 		}
@@ -348,6 +359,10 @@ func parseCodexUsage(body gjson.Result) usageResult {
 	for _, extra := range body.Get("additional_rate_limits").Array() {
 		for _, key := range []string{"primary_window", "secondary_window"} {
 			if value := extra.Get("rate_limit." + key); value.IsObject() {
+				if !value.Get("used_percent").Exists() || usageTime(value.Get("reset_at")).IsZero() {
+					result.partial = true
+					continue
+				}
 				result.windows = append(result.windows, coreauth.UsageWindow{Label: extra.Get("limit_name").String(), UsedPercent: value.Get("used_percent").Float(),
 					WindowMinutes: value.Get("limit_window_seconds").Float() / 60, ResetAt: usageTime(value.Get("reset_at"))})
 			}

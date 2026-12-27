@@ -152,6 +152,24 @@ func TestUsageParsersReadProviderShapes(t *testing.T) {
 	}
 }
 
+func TestCompleteAccountUsageReadRejectsPartialWindows(t *testing.T) {
+	codexAuth := &coreauth.Auth{Provider: "codex"}
+	completeCodex := parseCodexUsage(gjson.Parse(`{"rate_limit":{"primary_window":{"used_percent":0,"reset_at":4102444800},"secondary_window":{"used_percent":20,"reset_at":4102531200}}}`))
+	if !completeAccountUsageRead(codexAuth, completeCodex) {
+		t.Fatal("complete Codex account usage read was rejected")
+	}
+	partialCodex := parseCodexUsage(gjson.Parse(`{"rate_limit":{"primary_window":{"used_percent":0,"reset_at":4102444800},"secondary_window":{"reset_at":4102531200}}}`))
+	if completeAccountUsageRead(codexAuth, partialCodex) {
+		t.Fatal("partial Codex account usage read was accepted")
+	}
+
+	claudeAuth := &coreauth.Auth{Provider: "claude"}
+	partialClaude := parseClaudeUsage(gjson.Parse(`{"five_hour":{"utilization":0,"resets_at":"2029-12-31T00:00:00Z"},"seven_day":{"resets_at":"2030-01-01T00:00:00Z"}}`))
+	if completeAccountUsageRead(claudeAuth, partialClaude) {
+		t.Fatal("partial Claude account usage read was accepted")
+	}
+}
+
 // usageWindowsEqual compares windows field by field. Used percent is compared
 // to a tolerance because a remaining fraction's complement does not round-trip
 // through Sprint of a hand-written literal (agy usage --json fractions).
