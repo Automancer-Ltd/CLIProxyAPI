@@ -1,7 +1,9 @@
 package auth
 
 import (
+	"context"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -48,6 +50,58 @@ func (m *Manager) ObserveQuota(id string, headers http.Header, observedAt time.T
 	return m.observeQuota(id, observedAt, func(auth *Auth) bool {
 		return auth.Quota.ObserveResponseHeadersForProvider(auth.Provider, headers, observedAt)
 	})
+}
+
+// ReleaseCredentialQuotaAfterUsageRead clears only an account-wide quota
+// cooldown when a newer complete provider usage read shows that every window
+// is open and the prior blocking reset has moved later. Independent model and
+// authentication cooldowns are restored by ReleaseCredentialQuota.
+func (m *Manager) ReleaseCredentialQuotaAfterUsageRead(id string, cooldownObservedAt, fetchedAt time.Time, windows []UsageWindow) bool {
+	if m == nil || strings.TrimSpace(id) == "" || cooldownObservedAt.IsZero() || fetchedAt.IsZero() || !fetchedAt.After(cooldownObservedAt) || len(windows) == 0 {
+		return false
+	}
+	now := fetchedAt
+	releaseMutation := m.lockAuthMutation(id)
+	defer releaseMutation()
+	m.mu.Lock()
+	auth := m.auths[id]
+	if auth == nil || (strings.ToLower(strings.TrimSpace(auth.Provider)) != "codex" && strings.ToLower(strings.TrimSpace(auth.Provider)) != "claude") ||
+		!auth.Quota.Exceeded || auth.Quota.Reason != "credential_quota" || !auth.Quota.NextRecoverAt.After(now) ||
+		!auth.Quota.ObservedAt.Equal(cooldownObservedAt) {
+		m.mu.Unlock()
+		return false
+	}
+	blockedReset := auth.Quota.NextRecoverAt
+	laterReset := false
+	for _, window := range windows {
+		if window.ResetAt.IsZero() || window.UsedPercent < 0 || window.UsedPercent >= 100 {
+			m.mu.Unlock()
+			return false
+		}
+		if window.ResetAt.After(blockedReset) {
+			laterReset = true
+		}
+	}
+	if !laterReset || !ReleaseCredentialQuota(auth, now) {
+		m.mu.Unlock()
+		return false
+	}
+	auth.Generation++
+	auth.UpdatedAt = now
+	snapshot := auth.Clone()
+	errPersist := m.persistLocked(context.Background(), auth)
+	m.mu.Unlock()
+	if errPersist != nil {
+		return false
+	}
+	if m.scheduler != nil {
+		m.scheduler.upsertAuth(snapshot)
+	}
+	if !m.applyAuthRegistryProjections(snapshot, now) {
+		m.scheduleAuthRegistryProjectionResync(snapshot)
+	}
+	m.persistCooldownStates(context.Background())
+	return true
 }
 
 // observeQuota applies a newer quota observation and publishes the credential to the
