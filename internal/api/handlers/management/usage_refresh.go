@@ -408,6 +408,15 @@ func (h *Handler) pollUsage(ctx context.Context, auth *coreauth.Auth, fetch usag
 		record = usagePollFailure(record, errFetch, now, rand.Float64())
 		return record
 	}
+	// A complete, newer account usage read can prove an upstream quota reset
+	// moved. Capture the 429 watermark before observing this read's headers.
+	quotaBefore, _ := h.authManager.GetByID(auth.ID)
+	if quotaBefore != nil && (usageKind(auth) == "codex" || usageKind(auth) == "claude") && completeAccountUsageRead(auth, result) {
+		observed := coreauth.Auth{Provider: auth.Provider}
+		observed.Quota.ObserveResponseHeadersForProvider(auth.Provider, result.headers, now)
+		windows := append(coreauth.QuotaUsageWindows(observed.Quota), result.windows...)
+		h.authManager.ReleaseCredentialQuotaAfterUsageRead(auth.ID, quotaBefore.Quota.ObservedAt, now, windows)
+	}
 	if len(result.headers) > 0 {
 		h.authManager.ObserveQuota(auth.ID, result.headers, now)
 	}
@@ -427,6 +436,27 @@ func (h *Handler) pollUsage(ctx context.Context, auth *coreauth.Auth, fetch usag
 		record.BankedResets = result.banked
 	}
 	return record
+}
+
+func completeAccountUsageRead(auth *coreauth.Auth, result usageResult) bool {
+	if auth == nil || len(result.headers) == 0 {
+		return false
+	}
+	kind := usageKind(auth)
+	var required []string
+	if kind == "codex" {
+		required = []string{"X-Codex-Primary-Used-Percent", "X-Codex-Secondary-Used-Percent"}
+	} else if kind == "claude" {
+		required = []string{"Anthropic-Ratelimit-Unified-5h-Utilization", "Anthropic-Ratelimit-Unified-7d-Utilization"}
+	} else {
+		return false
+	}
+	for _, key := range required {
+		if strings.TrimSpace(result.headers.Get(key)) == "" {
+			return false
+		}
+	}
+	return true
 }
 
 // usageLiveWindows returns the windows whose reset is still ahead.
