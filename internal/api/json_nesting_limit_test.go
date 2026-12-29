@@ -33,6 +33,16 @@ func TestDeepJSONIsRefusedOnEveryModelRoute(t *testing.T) {
 		})
 	}
 
+	t.Run("behind a junk byte", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader("x"+deep))
+		req.Header.Set("Authorization", "Bearer test-key")
+		rr := httptest.NewRecorder()
+		server.engine.ServeHTTP(rr, req)
+		if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "nested more than") {
+			t.Fatalf("status = %d, want 400 for the nesting; body=%s", rr.Code, rr.Body.String())
+		}
+	})
+
 	t.Run("websocket message", func(t *testing.T) {
 		upstream := httptest.NewServer(server.engine)
 		defer upstream.Close()
@@ -65,7 +75,11 @@ func TestDeepJSONCountsOnlyRealNesting(t *testing.T) {
 		"brackets in a string":    {`{"a":"` + strings.Repeat("[", 2000) + `"}`, false},
 		"after an escaped quote":  {`{"a":"\\\"` + strings.Repeat("[", 2000) + `"}`, false},
 		"after an escaped escape": {`{"a":"\\\\","b":` + nest(2000) + `}`, true},
-		"multipart is not JSON":   {"--x\r\n" + strings.Repeat("[", 2000), false},
+		"small malformed body":    {`x{"a":[1,2]`, false},
+		// The handlers' lenient parser still reads these, so they must not slip past the limit (t46272).
+		"behind a junk byte":       {"x" + nest(2000), true},
+		"behind a byte order mark": {"\xef\xbb\xbf" + nest(2000), true},
+		"behind a stray quote":     {`{"x":1","a":` + nest(2000) + `}`, true},
 	} {
 		if got := handlers.JSONNestingTooDeep([]byte(tc.body)); got != tc.want {
 			t.Errorf("%s: too deep = %v, want %v", name, got, tc.want)
