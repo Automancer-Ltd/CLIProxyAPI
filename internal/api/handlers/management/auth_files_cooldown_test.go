@@ -767,6 +767,36 @@ func TestListAuthFiles_SparseModelState_BlockedModelDoesNotMakeAuthUnavailable(t
 	}
 }
 
+// TestReconcileAuthFileCooldownState_SingleModelNotFoundStaysActive (t46418)
+// pins the management-surface shape of the incident: a fresh credential
+// whose only model state is a model_not_found suspension (with no
+// account-level error mirrored onto the auth record) must reconcile to
+// status=active / unavailable=false, never error/unavailable.
+func TestReconcileAuthFileCooldownState_SingleModelNotFoundStaysActive(t *testing.T) {
+	now := time.Now().UTC()
+	auth := &coreauth.Auth{
+		ID:       "codex-gdp-pro.json",
+		Provider: "codex",
+		Status:   coreauth.StatusActive,
+		ModelStates: map[string]*coreauth.ModelState{
+			"gpt-5.6-sol": {
+				Status:         coreauth.StatusError,
+				Unavailable:    true,
+				NextRetryAfter: now.Add(12 * time.Hour),
+				LastError: &coreauth.Error{
+					Code:       "model_not_found",
+					HTTPStatus: http.StatusBadRequest,
+					Message:    `{"error":{"code":"model_not_found","subreason":"model_not_in_accessible_catalog","message":"The model gpt-5.6-sol does not exist or you do not have access to it."}}`,
+				},
+			},
+		},
+	}
+	unavailable, status, statusMessage, nextRetry := reconcileAuthFileCooldownState(auth, now)
+	if unavailable || status != coreauth.StatusActive || statusMessage != "" || !nextRetry.IsZero() {
+		t.Fatalf("reconcile = (unavailable=%v, status=%q, msg=%q, next=%v), want (false, active, empty, zero)", unavailable, status, statusMessage, nextRetry)
+	}
+}
+
 func TestListAuthFiles_V8CodexTerminalRenewalRecoveryWorkflow_Issue5783(t *testing.T) {
 	t.Setenv("MANAGEMENT_PASSWORD", "")
 	now := time.Now().UTC()
