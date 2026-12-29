@@ -47,6 +47,39 @@ func TestAuthenticateManagementKey_LocalhostIPBan_BlocksCorrectKeyDuringBan(t *t
 	}
 }
 
+// Requests without a key are refused, but do not lock their address out or clear its wrong guesses.
+func TestAuthenticateManagementKey_MissingKeyDoesNotCountTowardsBan(t *testing.T) {
+	h := &Handler{
+		cfg:            &config.Config{},
+		failedAttempts: make(map[string]*attemptInfo),
+		envSecret:      "test-secret",
+	}
+	missing := func() {
+		t.Helper()
+		for i := 0; i < 10; i++ {
+			allowed, statusCode, errMsg := h.AuthenticateManagementKey("127.0.0.1", true, "")
+			if allowed || statusCode != http.StatusUnauthorized || errMsg != "missing management key" {
+				t.Fatalf("missing key = (%v, %d, %q), want (false, 401, missing management key)", allowed, statusCode, errMsg)
+			}
+		}
+	}
+
+	missing()
+	if allowed, statusCode, errMsg := h.AuthenticateManagementKey("127.0.0.1", true, "test-secret"); !allowed {
+		t.Fatalf("right key after missing keys refused: %d %q", statusCode, errMsg)
+	}
+
+	for i := 0; i < 5; i++ {
+		h.AuthenticateManagementKey("127.0.0.1", true, "wrong-secret")
+		if i == 3 {
+			missing()
+		}
+	}
+	if allowed, statusCode, _ := h.AuthenticateManagementKey("127.0.0.1", true, "test-secret"); allowed || statusCode != http.StatusForbidden {
+		t.Fatalf("five wrong keys = (%v, %d), want (false, 403)", allowed, statusCode)
+	}
+}
+
 func TestMiddlewareSetsSupportPluginHeader(t *testing.T) {
 
 	h := &Handler{

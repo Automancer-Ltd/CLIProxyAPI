@@ -522,8 +522,9 @@ func (h *Handler) authenticate(cfg managementAuthConfig, clientIP string, localC
 		return false, false, http.StatusForbidden, "remote management key not set"
 	}
 
+	// A request without a key guesses nothing, so it does not count towards the lockout.
+	// Counting it let five keyless requests lock the right key out of that address.
 	if provided == "" {
-		fail()
 		return false, false, http.StatusUnauthorized, "missing management key"
 	}
 

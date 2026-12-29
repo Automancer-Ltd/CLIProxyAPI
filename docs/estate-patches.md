@@ -35,6 +35,9 @@ covers, move what upstream relocated, and update this list in the same pull requ
 - **Dashboard keys** (`internal/api/handlers/management/dashboard_token.go`): `/hub` trades the management key for a
   signed key that reaches only the page's four calls, and keeps only that in the browser (t39091). The check is
   in the management middleware; upstream's own panel still uses the management key.
+- **Management lockout** (`authenticate` in `internal/api/handlers/management/handler.go`): five wrong keys lock an
+  address out for 30 minutes, as upstream; a request with no key is refused but no longer counts. Five keyless probes
+  from m6's loopback had locked out the release's own check (t46261).
 - **Management panel pin** (`internal/managementasset/updater.go`, `serveManagementControlPanel`): upstream's
   `/management.html` is served only at the pinned release's SHA-256, under a strict Content-Security-Policy; the
   latest-release auto-update and the unverified fallback page are gone (t39899).
