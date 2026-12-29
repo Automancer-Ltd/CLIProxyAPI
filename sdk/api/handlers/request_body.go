@@ -55,9 +55,71 @@ func readAllWithContentLengthHint(r io.Reader, contentLength, maxBytes int64) ([
 	}
 }
 
+// MaxJSONNesting is the deepest object and array nesting accepted in a request. The schema
+// translators keep a path per level, so their time and memory grow with the square of the depth:
+// a 390 KB tool schema nested 40,000 deep exhausted a hub capped at 4 GB.
+const MaxJSONNesting = 512
+
+// ErrJSONNestingTooDeep refuses a request nested past MaxJSONNesting.
+var ErrJSONNestingTooDeep = fmt.Errorf("request JSON is nested more than %d levels deep", MaxJSONNesting)
+
+// JSONNestingTooDeep reports a JSON object or array nested past MaxJSONNesting. Any other body,
+// such as a multipart form, is never too deep. It does not validate the JSON.
+func JSONNestingTooDeep(body []byte) bool {
+	body = bytes.TrimLeft(body, " \t\r\n")
+	if len(body) == 0 || (body[0] != '{' && body[0] != '[') {
+		return false
+	}
+	depth := 0
+	for i := 0; i < len(body); i++ {
+		switch body[i] {
+		case '{', '[':
+			depth++
+			if depth > MaxJSONNesting {
+				return true
+			}
+		case '}', ']':
+			depth--
+		case '"':
+			// Skip the string: brackets inside it do not nest.
+			for i++; i < len(body); i++ {
+				next := bytes.IndexByte(body[i:], '"')
+				if next < 0 {
+					return false
+				}
+				i += next
+				escapes := 0
+				for body[i-1-escapes] == '\\' {
+					escapes++
+				}
+				if escapes%2 == 0 {
+					break
+				}
+			}
+		}
+	}
+	return false
+}
+
+// ReadPlainRequestBody is ReadRawRequestBody for handlers that parse the body as it was sent.
+func ReadPlainRequestBody(c *gin.Context) ([]byte, error) {
+	return refuseDeepJSON(ReadRawRequestBody(c))
+}
+
 // ReadRequestBody reads the incoming request body and decodes supported
 // Content-Encoding values before handlers inspect JSON fields.
 func ReadRequestBody(c *gin.Context) ([]byte, error) {
+	return refuseDeepJSON(readDecodedRequestBody(c))
+}
+
+func refuseDeepJSON(body []byte, err error) ([]byte, error) {
+	if err == nil && JSONNestingTooDeep(body) {
+		return nil, ErrJSONNestingTooDeep
+	}
+	return body, err
+}
+
+func readDecodedRequestBody(c *gin.Context) ([]byte, error) {
 	maxBytes := int64(0)
 	if c != nil {
 		maxBytes = c.GetInt64(MaxRequestBodyBytesContextKey)
