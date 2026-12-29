@@ -191,7 +191,7 @@ func ResetCredentialQuota(a *Auth, models []string, now time.Time) CredentialQuo
 		if !a.Disabled && a.Status != StatusDisabled && (a.LastError == nil || isQuotaCooldownResultError(a.LastError)) {
 			var latest *ModelState
 			for _, state := range a.ModelStates {
-				if state != nil && state.LastError != nil && (latest == nil || state.UpdatedAt.After(latest.UpdatedAt)) {
+				if state != nil && state.LastError != nil && !IsModelSupportFailure(state.LastError) && (latest == nil || state.UpdatedAt.After(latest.UpdatedAt)) {
 					latest = state
 				}
 			}

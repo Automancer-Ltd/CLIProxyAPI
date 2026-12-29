@@ -288,6 +288,102 @@ func TestCodexTerminalEvent_EndToEndCooldownAndAffinity(t *testing.T) {
 	}
 }
 
+// TestCodexModelNotFound_SingleModelDoesNotMarkCredential (t46418) pins the
+// incident shape: a fresh credential whose only ModelState is one
+// model_not_found / model_not_in_accessible_catalog suspension must cool
+// only that model. The credential itself stays active and available, so
+// /v8/management/credentials/usage must not report status=error /
+// unavailable=true for an otherwise healthy login.
+func TestCodexModelNotFound_SingleModelDoesNotMarkCredential(t *testing.T) {
+	previous := quotaCooldownDisabled.Load()
+	quotaCooldownDisabled.Store(false)
+	t.Cleanup(func() { quotaCooldownDisabled.Store(previous) })
+
+	bodies := map[string]string{
+		"plain model_not_found":   `{"error":{"type":"invalid_request_error","code":"model_not_found","message":"The model gpt-5.6-sol does not exist or you do not have access to it."}}`,
+		"accessible catalog miss": `{"error":{"type":"invalid_request_error","code":"model_not_found","subreason":"model_not_in_accessible_catalog","message":"The model gpt-5.6-sol does not exist or you do not have access to it in your accessible catalog."}}`,
+	}
+	for name, body := range bodies {
+		t.Run(name, func(t *testing.T) {
+			m := NewManager(nil, nil, nil)
+			auth := &Auth{ID: "auth-mnf-fresh", Provider: "codex", Status: StatusActive}
+			if _, errRegister := m.Register(context.Background(), auth); errRegister != nil {
+				t.Fatalf("register auth: %v", errRegister)
+			}
+			resultErr := resultErrorFromError(&statusBearingError{status: http.StatusBadRequest, msg: body})
+			if resultErr == nil || !isModelSupportResultError(resultErr) {
+				t.Fatalf("resultErr = %#v, want model-support failure", resultErr)
+			}
+			model := "gpt-5.6-sol"
+			m.MarkResult(context.Background(), Result{AuthID: auth.ID, Provider: auth.Provider, Model: model, Error: resultErr})
+
+			updated, ok := m.GetByID(auth.ID)
+			if !ok || updated == nil {
+				t.Fatal("expected auth to be registered")
+			}
+			if updated.Status != StatusActive {
+				t.Fatalf("auth.Status = %q, want %q", updated.Status, StatusActive)
+			}
+			if updated.StatusMessage != "" || updated.LastError != nil {
+				t.Fatalf("auth summary overwritten: message=%q lastError=%#v", updated.StatusMessage, updated.LastError)
+			}
+			if updated.Unavailable || !updated.NextRetryAfter.IsZero() {
+				t.Fatalf("auth.Unavailable/nextRetry = %v/%v, want false/zero", updated.Unavailable, updated.NextRetryAfter)
+			}
+			state := updated.ModelStates[model]
+			if state == nil || !state.Unavailable || state.LastError == nil || state.LastError.Code != "model_not_found" {
+				t.Fatalf("model state = %#v, want cooling model_not_found", state)
+			}
+			if remaining := time.Until(state.NextRetryAfter); remaining < 11*time.Hour || remaining > 13*time.Hour {
+				t.Fatalf("expected ~12h model cooldown, got remaining=%v", remaining)
+			}
+			now := time.Now()
+			if IsAuthAvailableForModel(updated, model, now) {
+				t.Errorf("missing model must stay unavailable")
+			}
+			if !IsAuthAvailableForModel(updated, "gpt-6.3-astra", now) {
+				t.Errorf("other models must stay available")
+			}
+			if !IsAuthAvailableForModel(updated, "", now) {
+				t.Errorf("credential must stay available with no model")
+			}
+		})
+	}
+}
+
+// TestCodexModelNotFound_CredentialScopedFailureStillBlocksCredential guards
+// the opposite edge: a credential-scoped quota failure reported with a
+// model_not_found body is a credential failure, not a model suspension, so
+// the account-level block must still apply (the model-support exemption
+// only applies to model-scoped reports).
+func TestCodexModelNotFound_CredentialScopedFailureStillBlocksCredential(t *testing.T) {
+	previous := quotaCooldownDisabled.Load()
+	quotaCooldownDisabled.Store(false)
+	t.Cleanup(func() { quotaCooldownDisabled.Store(previous) })
+
+	m := NewManager(nil, nil, nil)
+	auth := &Auth{ID: "auth-mnf-credscoped", Provider: "codex", Status: StatusActive}
+	if _, errRegister := m.Register(context.Background(), auth); errRegister != nil {
+		t.Fatalf("register auth: %v", errRegister)
+	}
+	quotaErr := &Error{Code: "rate_limit_exceeded", Message: "quota exhausted", HTTPStatus: http.StatusTooManyRequests, Retryable: true}
+	retryAfter := time.Hour
+	m.MarkResult(context.Background(), Result{
+		AuthID: auth.ID, Provider: auth.Provider, Model: "gpt-5.6-sol",
+		Error: quotaErr, CredentialScope: true, RetryAfter: &retryAfter,
+	})
+	updated, ok := m.GetByID(auth.ID)
+	if !ok || updated == nil {
+		t.Fatal("expected auth to be registered")
+	}
+	if updated.Status != StatusError || !updated.Unavailable {
+		t.Fatalf("credential-scoped failure must block credential: status=%q unavailable=%v", updated.Status, updated.Unavailable)
+	}
+	if IsAuthAvailableForModel(updated, "gpt-6.3-astra", time.Now()) {
+		t.Errorf("credential-scoped failure must block other models too")
+	}
+}
+
 func TestCodexStructuredModelNotFound_DisableCooling(t *testing.T) {
 	previous := quotaCooldownDisabled.Load()
 	quotaCooldownDisabled.Store(false)

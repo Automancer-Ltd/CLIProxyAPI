@@ -3050,7 +3050,11 @@ func applyCredentialResult(ctx context.Context, auth *Auth, result Result, model
 					state.LastError = cloneError(result.Error)
 					recordAntigravityCreditsRetryHint(state.LastError, result)
 					state.StatusMessage = result.Error.Message
-					if !wasTerminalUnauthorized {
+					// Per-model model-support failures (model_not_found /
+					// model_not_in_accessible_catalog) must not overwrite the
+					// account-level error summary: the credential login may
+					// be healthy while one model is absent from its catalog.
+					if !wasTerminalUnauthorized && !isModelSupportResultError(result.Error) {
 						auth.LastError = cloneError(result.Error)
 						auth.StatusMessage = result.Error.Message
 					}
@@ -3496,7 +3500,9 @@ func applyCredentialResult(ctx context.Context, auth *Auth, result Result, model
 					auth.Unavailable = true
 					auth.NextRetryAfter = time.Time{}
 					persistTOSViolationMetadata(auth, result.Error)
-				} else {
+				} else if !isModelSupportResultError(result.Error) {
+					// A per-model model-support failure must not set the
+					// credential status to error; only the model cools.
 					auth.Status = StatusError
 				}
 				updateAggregatedAvailability(auth, now)
@@ -4358,6 +4364,12 @@ func hasModelError(auth *Auth, now time.Time) bool {
 	}
 	for _, state := range auth.ModelStates {
 		if state == nil {
+			continue
+		}
+		if IsModelSupportFailure(state.LastError) {
+			// Per-model model-support suspensions do not hold the
+			// credential-level error summary: they only cool that model.
+			// (Disabled states are skipped by status check below.)
 			continue
 		}
 		if state.LastError != nil {

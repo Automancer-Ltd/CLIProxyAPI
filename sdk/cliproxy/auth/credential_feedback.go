@@ -172,7 +172,7 @@ func equalFeedbackCooldowns(a, b []CooldownStateRecord) bool {
 
 func hasLiveModelFailure(a *Auth, now time.Time) bool {
 	for _, state := range a.ModelStates {
-		if state != nil && state.Status == StatusError && state.NextRetryAfter.After(now) {
+		if state != nil && state.Status == StatusError && state.NextRetryAfter.After(now) && !IsModelSupportFailure(state.LastError) {
 			return true
 		}
 	}

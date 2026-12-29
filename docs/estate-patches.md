@@ -18,6 +18,12 @@ covers, move what upstream relocated, and update this list in the same pull requ
 - **Pins and groups**: the `X-CPA-Account` header names an account or group; `pin_only` credentials serve pinned
   requests only (t8306). The Muse Code relay honours the header too (t20568).
 - **Holds**: an account held in its auth JSON is skipped.
+- **Per-model model_not_found stays per-model** (t46418): a `model_not_found` /
+  `model_not_in_accessible_catalog` suspension cools only that model for 12h. It no longer
+  overwrites the credential's status/message or aggregates to `unavailable=true` when it is the
+  only recorded model state, so a healthy login is not reported `status=error` in
+  `/v8/management/credentials/usage` and `/hub`. Credential-scoped failures still block the
+  whole credential.
 - **Paid-credits guard**: an account whose included allowance is used up is refused, so the hub never spends paid
   credits (#26). When all eligible logins are cooling down or spent, 429 cooldown errors and `Retry-After` report the
   earliest reopening among eligible logins (including spent ones, excluding `pin_only`, held, disabled, and

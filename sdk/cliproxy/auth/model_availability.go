@@ -17,6 +17,17 @@ func (s *ModelAvailabilitySummary) Observe(state *ModelState, now time.Time) {
 	if state == nil {
 		return
 	}
+	if state.Status != StatusDisabled && IsModelSupportFailure(state.LastError) {
+		// A per-model model-support suspension (e.g. model_not_found /
+		// model_not_in_accessible_catalog on one requested model) says
+		// nothing about the credential: it must not make the credential
+		// unavailable, nor count towards an all-models-blocked verdict.
+		// Skip the model entirely - including its expired-retry cleanup,
+		// whose promote-and-clear path would otherwise report it as
+		// schedulable and flip the summary to false.
+		s.ObserveQuota(state.Quota)
+		return
+	}
 	if !s.HasState {
 		s.HasState = true
 		s.Unavailable = true
