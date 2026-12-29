@@ -18,6 +18,7 @@ import (
 	"github.com/MoeForge/moego/ojson"
 	"github.com/gorilla/websocket"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/interfaces"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	log "github.com/sirupsen/logrus"
@@ -154,6 +155,9 @@ func (s *responsesLocalInterrupt) takeClaimed() []byte {
 // identity, so a client's own 1009 close is not mistaken for it.
 var errResponsesWebsocketMessageTooBig = &websocket.CloseError{Code: websocket.CloseMessageTooBig, Text: "message exceeds the request size limit"}
 
+// errResponsesWebsocketMessageTooDeep refuses a message nested past handlers.MaxJSONNesting with the same code.
+var errResponsesWebsocketMessageTooDeep = &websocket.CloseError{Code: websocket.CloseMessageTooBig, Text: "message JSON is nested too deeply"}
+
 // readLimitedWebsocketMessage reads one message of at most maxBytes (0 or less: any size) and
 // refuses a larger one with errResponsesWebsocketMessageTooBig. It counts bytes after permessage-deflate, which
 // websocket.Conn.SetReadLimit does not.
@@ -168,6 +172,9 @@ func readLimitedWebsocketMessage(conn *websocket.Conn, maxBytes int64) (int, []b
 	payload, errRead := io.ReadAll(reader)
 	if maxBytes > 0 && int64(len(payload)) > maxBytes {
 		return kind, nil, errResponsesWebsocketMessageTooBig
+	}
+	if errRead == nil && handlers.JSONNestingTooDeep(payload) {
+		return kind, nil, errResponsesWebsocketMessageTooDeep
 	}
 	return kind, payload, errRead
 }
@@ -184,7 +191,7 @@ func readResponsesWebsocketInput(ctx context.Context, cancel context.CancelCause
 		for {
 			kind, payload, errRead := readLimitedWebsocketMessage(conn, maxMessageBytes)
 			if errRead != nil {
-				if errors.Is(errRead, errResponsesWebsocketMessageTooBig) {
+				if errors.Is(errRead, errResponsesWebsocketMessageTooBig) || errors.Is(errRead, errResponsesWebsocketMessageTooDeep) {
 					if _, errClose := writer.closeForUpstreamError(errRead); errClose != nil {
 						log.Debugf("responses websocket: failed to send message-too-big close: %v", errClose)
 					}

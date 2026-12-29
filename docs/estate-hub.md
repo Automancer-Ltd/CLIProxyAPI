@@ -648,11 +648,15 @@ capped at 3 GB, and a 67-byte body (zstd inside zstd) sent with a client key too
   remove it. The setting hot-reloads.
 - **64 KiB for the OAuth callbacks** (`POST /v0/management/oauth-callback`, `POST /v8/management/oauth/callback`),
   the only routes that read a body without a key. The setting above cannot raise this.
+- **512 levels of JSON nesting** (`MaxJSONNesting`, 29 Dec 2026, t45219), for every model request and Responses
+  WebSocket message. The schema translators keep a path per level, so cost grows with the square of the depth: on a
+  test hub capped at 4 GB, a tool schema of 88 KB ran past 25 seconds and one of 390 KB killed the hub. A deeper
+  request answers 400; a deeper WebSocket message closes with code 1009.
 
 The limit is per request, not in total: refusing one oversized compressed body still costs about 270 MB for a moment,
 so many at once from a client that holds a key can still use a lot of memory.
 
-`go test ./internal/api -run 'DefaultBodyLimit|OAuthCallbackBodies|MaxRequestBody'` covers these rules.
+`go test ./internal/api -run 'DefaultBodyLimit|OAuthCallbackBodies|MaxRequestBody|DeepJSON'` covers these rules.
 
 ## Stored tokens stay on the hub
 
