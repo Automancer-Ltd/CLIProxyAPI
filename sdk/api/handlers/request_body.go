@@ -61,14 +61,17 @@ func readAllWithContentLengthHint(r io.Reader, contentLength, maxBytes int64) ([
 const MaxJSONNesting = 512
 
 // ErrJSONNestingTooDeep refuses a request nested past MaxJSONNesting.
-var ErrJSONNestingTooDeep = fmt.Errorf("request JSON is nested more than %d levels deep", MaxJSONNesting)
+var ErrJSONNestingTooDeep = fmt.Errorf("request JSON is invalid or nested more than %d levels deep", MaxJSONNesting)
 
-// JSONNestingTooDeep reports a JSON object or array nested past MaxJSONNesting. Any other body,
-// such as a multipart form, is never too deep. It does not validate the JSON.
+// JSONNestingTooDeep reports a JSON object or array nested past MaxJSONNesting. A body with enough
+// brackets to be too deep must also be valid JSON: the handlers parse leniently, so a byte before the
+// first bracket or a stray quote would otherwise hide nesting from this count that they still read.
 func JSONNestingTooDeep(body []byte) bool {
-	body = bytes.TrimLeft(body, " \t\r\n")
-	if len(body) == 0 || (body[0] != '{' && body[0] != '[') {
+	if bytes.Count(body, []byte{'{'})+bytes.Count(body, []byte{'['}) <= MaxJSONNesting {
 		return false
+	}
+	if !json.Valid(body) {
+		return true
 	}
 	depth := 0
 	for i := 0; i < len(body); i++ {

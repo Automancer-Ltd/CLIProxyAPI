@@ -55,7 +55,7 @@ covers, move what upstream relocated, and update this list in the same pull requ
   means 128 MiB here, not upstream's "no limit" (`EffectiveMaxRequestBodyBytes`); the zstd request decoder's window is
   bounded by it (`decodeZstdRequestBody`), Responses WebSocket messages are limited after decompression
   (`readLimitedWebsocketMessage`), and the two keyless OAuth callback routes take at most 64 KiB (`oauthCallbackBodyLimit`). Request JSON nested
-  past 512 levels is refused where bodies are read (`JSONNestingTooDeep`, t45219): keep new body readers on
+  past 512 levels is refused where bodies are read (`JSONNestingTooDeep`, t45219; malformed JSON cannot hide its depth, t46272): keep new body readers on
   `ReadRequestBody` or `ReadPlainRequestBody`.
 - **Private failure summaries** (t42378). When request logging is off, the middleware counts body bytes
   for connection reuse without copying them. The file logger retains only route, ID, timing and status.

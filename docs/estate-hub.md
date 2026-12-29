@@ -650,8 +650,10 @@ capped at 3 GB, and a 67-byte body (zstd inside zstd) sent with a client key too
   the only routes that read a body without a key. The setting above cannot raise this.
 - **512 levels of JSON nesting** (`MaxJSONNesting`, 29 Dec 2026, t45219), for every model request and Responses
   WebSocket message. The schema translators keep a path per level, so cost grows with the square of the depth: on a
-  test hub capped at 4 GB, a tool schema of 88 KB ran past 25 seconds and one of 390 KB killed the hub. A deeper
-  request answers 400; a deeper WebSocket message closes with code 1009.
+  test hub capped at 4 GB, a tool schema of 88 KB ran past 25 seconds and one of 390 KB killed the hub. A body with
+  more than 512 opening brackets must also be valid JSON (t46272): the handlers parse leniently, so one stray byte in
+  front hid the depth from the count while the schema was still translated. A deeper request answers 400; a deeper
+  WebSocket message closes with code 1009.
 
 The limit is per request, not in total: refusing one oversized compressed body still costs about 270 MB for a moment,
 so many at once from a client that holds a key can still use a lot of memory.
