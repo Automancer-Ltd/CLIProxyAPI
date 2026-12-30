@@ -23,8 +23,11 @@ now set as the machine's user environment variable from `~\.config\estate-hub\en
 (on `gemini-4-neon`; the hub has no Gemini login for its default `gemini-3.8-flash`),
 `acpRegistry_devin`, `opencode` v2.7.0, `muse`, and `pi-hub` including
 `nexus-deepseek-v4.1-flash-ultrafast`. `dsh` is 0.4.0-rc.2 with the `headless` profile copied from
-`m6`; its turn reaches the DeepSeek API but the BWS `AUT_DEEPSEEK_API_KEY` balance is empty
-(`QUOTA: Insufficient Balance`).
+`m6`; its headless turn answered `pong` through the estate hub on `deepseek-v4.1-flash` (profile
+`cordis.patch.yml` sets `agent-default-model` to that model; `~/.dsh/.env` carries
+`DEEPSEEK_API_KEY` = the machine's hub access key and `DEEPSEEK_BASE_URL` = the hub `/v1`). The
+direct BWS `AUT_DEEPSEEK_API_KEY` has no balance (`QUOTA: Insufficient Balance`), and the hub has
+no `deepseek-flash` alias that `dsh`'s built-in default asks for.
 
 ## Where things are
 
@@ -112,7 +115,7 @@ environment variable from `~\.config\estate-hub\env` (30 Dec 2026, t44830).
 | `auto-vault` | `~/.t3` (:3773) | yes | yes | yes (`0.3.0-rc.4`) | `muse` + `devin` logins installed; `opencode-go` key refreshed |
 | `omarchy` | `~/.t3` (:3773) | yes | `claude` yes; `codex` fails missing `HUB_ACCESS_KEY` (mise wrapper shadows `~/.local/bin/codex`) | yes (`0.3.0-rc.4`) | Uses mise installs for `devin`, `opencode` (2.6.7), `muse` |
 | `mbp` | `~/.t3` (:3773) | yes | `claude` yes; `codex` fails missing `HUB_ACCESS_KEY` (standalone symlink shadows `codex-hub-launcher`) | yes (`0.3.0-rc.4`) | `opencode-go` key refreshed; OMP stays |
-| `wasnewpc` | `~/.t3` (:3774 serve, tailnet :3773) | yes (all 7 ready + pong, 30 Dec 2026, t44830) | `claude` yes; `codex` yes when the T3 server has `HUB_ACCESS_KEY` in its environment (user environment variable set 30 Dec 2026) | yes (`0.4.0-rc.2`, `headless` profile from `m6`) | `pi` 1.12.0 fixed (interrupted npm install left temp shims, no `pi` on PATH); `opencode` moved 1.15.12 -> v2.7.0 `@opencode/cli` (credential row `type:"key"`); DeepSeek ultrafast added to `~/.pi/agent/models.json` and answered; `antigravity` answered on `gemini-4-neon` (hub has no Gemini login for default `gemini-3.8-flash`); `devin` login at `AppData\Roaming\devin\credentials.toml`; `~/.agents/skills` at 936f6ee; OMP left alone |
+| `wasnewpc` | `~/.t3` (:3774 serve, tailnet :3773) | yes (all 7 ready + pong, 30 Dec 2026, t44830) | `claude` yes; `codex` yes when the T3 server has `HUB_ACCESS_KEY` in its environment (user environment variable set 30 Dec 2026) | yes (`0.4.0-rc.2`, `headless` profile from `m6`; hub route `deepseek-v4.1-flash` via `~/.dsh/.env` + profile patch) | `pi` 1.12.0 fixed (interrupted npm install left temp shims, no `pi` on PATH); `opencode` moved 1.15.12 -> v2.7.0 `@opencode/cli` (credential row `type:"key"`); DeepSeek ultrafast added to `~/.pi/agent/models.json` and answered; `antigravity` answered on `gemini-4-neon` (hub has no Gemini login for default `gemini-3.8-flash`); `devin` login at `AppData\Roaming\devin\credentials.toml`; `~/.agents/skills` at 936f6ee; OMP left alone |
 
 The Claude instance on `auto-vps` starts with `USE_BUILTIN_RIPGREP=0` and a full PATH with
 `/opt/automancer/bin/agent-shims` first. The Claude and Codex config dirs link back to Waseem's
