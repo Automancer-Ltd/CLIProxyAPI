@@ -17,12 +17,14 @@ five added harnesses (`antigravity`, `acpRegistry_devin`, `opencode`, `muse`, `p
 `codex` answered on `auto-vps`, `auto-bee`, `auto-hst`, and `auto-vault`; on `omarchy` and `mbp`,
 `claude` answered while T3's built-in `codex` hit a pre-existing launcher shadowing issue
 (`Missing environment variable: HUB_ACCESS_KEY`) because `codex-hub-launcher` was not first on the
-T3 server's `PATH`. On `wasnewpc` (30 Dec 2026) the five added harnesses report `ready` and
-answered (`antigravity`, `acpRegistry_devin`, `opencode` v2.7.0, `muse`, `pi-hub` including
-`nexus-deepseek-v4.1-flash-ultrafast`); `claude` answered; built-in `codex` reports `ready` but a
-test thread fails with the same `Missing environment variable: HUB_ACCESS_KEY` shadowing issue
-(the `.local\bin` shim exists and works from a shell, but T3's server does not resolve `codex`
-through it on this machine).
+T3 server's `PATH`. On `wasnewpc` (30 Dec 2026) all seven harnesses report `ready` and answered a
+test thread: `claude`, `codex` (once the T3 server runs with `HUB_ACCESS_KEY` in its environment,
+now set as the machine's user environment variable from `~\.config\estate-hub\env`), `antigravity`
+(on `gemini-4-neon`; the hub has no Gemini login for its default `gemini-3.8-flash`),
+`acpRegistry_devin`, `opencode` v2.7.0, `muse`, and `pi-hub` including
+`nexus-deepseek-v4.1-flash-ultrafast`. `dsh` is 0.4.0-rc.2 with the `headless` profile copied from
+`m6`; its turn reaches the DeepSeek API but the BWS `AUT_DEEPSEEK_API_KEY` balance is empty
+(`QUOTA: Insufficient Balance`).
 
 ## Where things are
 
@@ -79,7 +81,10 @@ variable: HUB_ACCESS_KEY`. On omarchy the T3 service PATH puts mise's
 `~/.local/bin/codex-hub-launcher`. On mbp `~/.local/bin/codex` is a symlink to
 `codex-hub-launcher` in the same directory, whose real-codex search ends with
 `~/.codex/packages/standalone/current/bin/codex`. mise's auto-update can recreate
-the omarchy wrapper; check `readlink` after a mise update (t44831).
+the omarchy wrapper; check `readlink` after a mise update (t44831). On Windows
+(`wasnewpc`) T3 does not run the `.local\bin` `codex` shim, so the T3 server's
+own environment must carry `HUB_ACCESS_KEY`; it is set as the machine's user
+environment variable from `~\.config\estate-hub\env` (30 Dec 2026, t44830).
 
 ## Instances
 
@@ -96,7 +101,7 @@ the omarchy wrapper; check `readlink` after a mise update (t44831).
 | `grok` | Grok | disabled | Removed from picker 24 Dec 2026 (`t44816`); CLI/login files kept |
 | `cursor` | Grok Build | disabled | Retired/disabled |
 
-### Per-machine check matrix (24 Dec 2026)
+### Per-machine check matrix (24 Dec 2026; `wasnewpc` 30 Dec 2026)
 
 | Machine | Active T3 home | All 5 added harnesses ready + pong | `claude` + `codex` | `dsh` installed | Notes |
 |---|---|---|---|---|---|
@@ -107,7 +112,7 @@ the omarchy wrapper; check `readlink` after a mise update (t44831).
 | `auto-vault` | `~/.t3` (:3773) | yes | yes | yes (`0.3.0-rc.4`) | `muse` + `devin` logins installed; `opencode-go` key refreshed |
 | `omarchy` | `~/.t3` (:3773) | yes | `claude` yes; `codex` fails missing `HUB_ACCESS_KEY` (mise wrapper shadows `~/.local/bin/codex`) | yes (`0.3.0-rc.4`) | Uses mise installs for `devin`, `opencode` (2.6.7), `muse` |
 | `mbp` | `~/.t3` (:3773) | yes | `claude` yes; `codex` fails missing `HUB_ACCESS_KEY` (standalone symlink shadows `codex-hub-launcher`) | yes (`0.3.0-rc.4`) | `opencode-go` key refreshed; OMP stays |
-| `wasnewpc` | `~/.t3` (:3774 serve, tailnet :3773) | yes (5 added, 30 Dec 2026, t44830) | `claude` yes; `codex` reports ready but thread fails `Missing environment variable: HUB_ACCESS_KEY` (same shadowing issue as omarchy/mbp) | yes (`0.2.1-rc.2`) | `pi` 1.12.0 fixed (interrupted npm install left temp shims, no `pi` on PATH); `opencode` moved 1.15.12 -> v2.7.0 `@opencode/cli` (credential row `type:"key"`); DeepSeek ultrafast added to `~/.pi/agent/models.json` and answered; `~/.agents/skills` at 936f6ee; OMP left alone |
+| `wasnewpc` | `~/.t3` (:3774 serve, tailnet :3773) | yes (all 7 ready + pong, 30 Dec 2026, t44830) | `claude` yes; `codex` yes when the T3 server has `HUB_ACCESS_KEY` in its environment (user environment variable set 30 Dec 2026) | yes (`0.4.0-rc.2`, `headless` profile from `m6`) | `pi` 1.12.0 fixed (interrupted npm install left temp shims, no `pi` on PATH); `opencode` moved 1.15.12 -> v2.7.0 `@opencode/cli` (credential row `type:"key"`); DeepSeek ultrafast added to `~/.pi/agent/models.json` and answered; `antigravity` answered on `gemini-4-neon` (hub has no Gemini login for default `gemini-3.8-flash`); `devin` login at `AppData\Roaming\devin\credentials.toml`; `~/.agents/skills` at 936f6ee; OMP left alone |
 
 The Claude instance on `auto-vps` starts with `USE_BUILTIN_RIPGREP=0` and a full PATH with
 `/opt/automancer/bin/agent-shims` first. The Claude and Codex config dirs link back to Waseem's
