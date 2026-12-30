@@ -10,13 +10,19 @@ picker (their CLIs/logins are not deleted). OMP stays installed on `m6`, `mbp`, 
 
 Every thread runs in **Full access**.
 
-Last verified: 2026-12-24 (`t44816`). On `m6`, `auto-vps`, `auto-bee`, `auto-hst`, `auto-vault`,
-`omarchy`, and `mbp`, all five added harnesses (`antigravity`, `acpRegistry_devin`, `opencode`,
-`muse`, `pi-hub`) report `ready` and answered a one-word test thread (`Reply with the single word
-pong`). `claude` and `codex` answered on `auto-vps`, `auto-bee`, `auto-hst`, and `auto-vault`; on
-`omarchy` and `mbp`, `claude` answered while T3's built-in `codex` hit a pre-existing launcher
-shadowing issue (`Missing environment variable: HUB_ACCESS_KEY`) because `codex-hub-launcher` was
-not first on the T3 server's `PATH`. `wasnewpc` was offline during the run and has a follow-up task.
+Last verified: 2026-12-30 (`t44830`, `wasnewpc`); previously 2026-12-24 (`t44816`) for the other
+seven machines. On `m6`, `auto-vps`, `auto-bee`, `auto-hst`, `auto-vault`, `omarchy`, and `mbp`, all
+five added harnesses (`antigravity`, `acpRegistry_devin`, `opencode`, `muse`, `pi-hub`) report
+`ready` and answered a one-word test thread (`Reply with the single word pong`). `claude` and
+`codex` answered on `auto-vps`, `auto-bee`, `auto-hst`, and `auto-vault`; on `omarchy` and `mbp`,
+`claude` answered while T3's built-in `codex` hit a pre-existing launcher shadowing issue
+(`Missing environment variable: HUB_ACCESS_KEY`) because `codex-hub-launcher` was not first on the
+T3 server's `PATH`. On `wasnewpc` (30 Dec 2026) the five added harnesses report `ready` and
+answered (`antigravity`, `acpRegistry_devin`, `opencode` v2.7.0, `muse`, `pi-hub` including
+`nexus-deepseek-v4.1-flash-ultrafast`); `claude` answered; built-in `codex` reports `ready` but a
+test thread fails with the same `Missing environment variable: HUB_ACCESS_KEY` shadowing issue
+(the `.local\bin` shim exists and works from a shell, but T3's server does not resolve `codex`
+through it on this machine).
 
 ## Where things are
 
@@ -101,7 +107,7 @@ the omarchy wrapper; check `readlink` after a mise update (t44831).
 | `auto-vault` | `~/.t3` (:3773) | yes | yes | yes (`0.3.0-rc.4`) | `muse` + `devin` logins installed; `opencode-go` key refreshed |
 | `omarchy` | `~/.t3` (:3773) | yes | `claude` yes; `codex` fails missing `HUB_ACCESS_KEY` (mise wrapper shadows `~/.local/bin/codex`) | yes (`0.3.0-rc.4`) | Uses mise installs for `devin`, `opencode` (2.6.7), `muse` |
 | `mbp` | `~/.t3` (:3773) | yes | `claude` yes; `codex` fails missing `HUB_ACCESS_KEY` (standalone symlink shadows `codex-hub-launcher`) | yes (`0.3.0-rc.4`) | `opencode-go` key refreshed; OMP stays |
-| `wasnewpc` | offline | follow-up filed | follow-up filed | unchecked | Offline on 24 Dec 2026 |
+| `wasnewpc` | `~/.t3` (:3774 serve, tailnet :3773) | yes (5 added, 30 Dec 2026, t44830) | `claude` yes; `codex` reports ready but thread fails `Missing environment variable: HUB_ACCESS_KEY` (same shadowing issue as omarchy/mbp) | yes (`0.2.1-rc.2`) | `pi` 1.12.0 fixed (interrupted npm install left temp shims, no `pi` on PATH); `opencode` moved 1.15.12 -> v2.7.0 `@opencode/cli` (credential row `type:"key"`); DeepSeek ultrafast added to `~/.pi/agent/models.json` and answered; `~/.agents/skills` at 936f6ee; OMP left alone |
 
 The Claude instance on `auto-vps` starts with `USE_BUILTIN_RIPGREP=0` and a full PATH with
 `/opt/automancer/bin/agent-shims` first. The Claude and Codex config dirs link back to Waseem's
