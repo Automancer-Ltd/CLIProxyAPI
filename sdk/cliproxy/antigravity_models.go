@@ -3260,6 +3260,54 @@ func explicitOAuthAliasTargets(cfg *config.Config, provider, authKind string, at
 	return reserved
 }
 
+// explicitOAuthAliasTargetsForModels narrows the reserved bare-family IDs to
+// aliases whose source model is actually present in this credential's
+// account catalog. An alias pointing at a variant the upstream
+// catalog no longer serves (for example an estate alias for
+// gemini-3.8-flash-high when only gemini-3.8-flash-tiered is served) would
+// otherwise block synthesizing the bare family from the live variant, leaving
+// the bare ID unregistered: the request then falls through to the static
+// catalog's missing-login error instead of reaching the live credential
+// (t47027). An alias whose source is present but excluded still reserves the
+// bare ID, so an explicit choice is not silently replaced by another
+// variant (issue 9082).
+func explicitOAuthAliasTargetsForModels(cfg *config.Config, provider, authKind string, attributes map[string]string, models []*ModelInfo) map[string]struct{} {
+	reserved := explicitOAuthAliasTargets(cfg, provider, authKind, attributes)
+	if len(reserved) == 0 {
+		return reserved
+	}
+	channel := coreauth.OAuthModelAliasChannel(provider, authKind)
+	aliases := oauthModelAliasesForAuth(cfg, channel, attributes)
+	present := make(map[string]struct{}, len(models))
+	for _, m := range models {
+		if m == nil {
+			continue
+		}
+		if id := normalizeAntigravityFetchedModelID(m.ID); id != "" {
+			present[id] = struct{}{}
+		}
+	}
+	out := make(map[string]struct{}, len(reserved))
+	for _, entry := range aliases {
+		alias := normalizeAntigravityFetchedModelID(entry.Alias)
+		name := normalizeAntigravityFetchedModelID(entry.Name)
+		if alias == "" || alias == name {
+			continue
+		}
+		if _, ok := reserved[alias]; !ok {
+			continue
+		}
+		if _, ok := present[name]; !ok {
+			continue
+		}
+		out[alias] = struct{}{}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 func synthesizeAntigravityBareGeminiFamilyModels(models []*ModelInfo, hints antigravityModelCapabilityHints, excluded []string, reservedAliases map[string]struct{}) []*ModelInfo {
 	// Only synthesize bare Gemini families when the account has an authoritative
 	// catalog (live or persisted); without hints.ModelIDs runtime selection has
@@ -3493,10 +3541,20 @@ func (s *Service) antigravityModelsAndCandidatesForHintsWithConfig(auth *coreaut
 	candidates = appendDistinctModels(candidates, s.pluginModelsForProvider("antigravity"))
 	candidates = applyOAuthSettingsForAuth(cfg, "antigravity", auth.AuthKind(), candidates)
 
-	reservedAliases := explicitOAuthAliasTargets(cfg, "antigravity", auth.AuthKind(), auth.Attributes)
 	models := addAntigravityCatalogModelInfos(baseModels, hints, excluded, business)
 	models = synthesizeAntigravityDeprecatedModelInfos(models, staticModels, hints, excluded...)
 	models = applyAntigravityFetchedModelCapabilities(models, hints)
+	// Reserve a bare ID for an explicit alias when its source is in the
+	// account catalog at all (hints.ModelIDs), even if that source is excluded
+	// here: synthesizing the family from another variant would override the
+	// explicit choice. A source absent from the catalog cannot be served, so
+	// it must not reserve the bare ID (t47027). Check the catalog, not the
+	// post-exclusion model list, which has already dropped excluded sources.
+	catalogModels := make([]*ModelInfo, 0, len(hints.ModelIDs))
+	for id := range hints.ModelIDs {
+		catalogModels = append(catalogModels, &ModelInfo{ID: id})
+	}
+	reservedAliases := explicitOAuthAliasTargetsForModels(cfg, "antigravity", auth.AuthKind(), auth.Attributes, catalogModels)
 	models = applyExcludedModels(models, excluded)
 	models = synthesizeAntigravityBareGeminiFamilyModels(models, hints, excluded, reservedAliases)
 	models = applyOAuthModelAliasForAuth(cfg, "antigravity", auth.AuthKind(), auth.Attributes, models)
