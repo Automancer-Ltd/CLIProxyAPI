@@ -706,3 +706,41 @@ func TestAntigravityBareGeminiFamilyReviewRegressionsIssue9082(t *testing.T) {
 		}
 	})
 }
+
+// An explicit alias whose source variant is absent from the account's live
+// catalog must not block synthesizing the bare family from a variant that is
+// served (t47027: gemini-3.8-flash-high -> gemini-3.8-flash alias, while the
+// catalog serves only gemini-3.8-flash-tiered).
+func TestAntigravityBareGeminiFamilyStaleExplicitAliasDoesNotBlockSynthesis(t *testing.T) {
+	auth := &coreauth.Auth{ID: "ag-stale-alias-9082", Provider: "antigravity"}
+	hints := antigravityModelCapabilityHints{
+		ModelIDs: map[string]struct{}{"gemini-3.8-flash-tiered": {}},
+		catalogModels: map[string]sdkAuth.AntigravityCatalogModel{
+			"gemini-3.8-flash-tiered": {DisplayName: "Gemini 3.8 Flash (Tiered)", InputTokenLimit: 1048576, OutputTokenLimit: 65536},
+		},
+	}
+	cfg := &config.Config{
+		OAuthModelAlias: map[string][]config.OAuthModelAlias{
+			"antigravity": {{Name: "gemini-3.8-flash-high", Alias: "gemini-3.8-flash", Fork: true, DisplayName: "Custom 3.8 Flash"}},
+		},
+	}
+	svc := &Service{cfg: cfg}
+	models, _ := svc.antigravityModelsAndCandidatesForHintsWithConfig(auth, hints, cfg)
+	counts := make(map[string]int)
+	byID := make(map[string]*ModelInfo)
+	for _, m := range models {
+		if m != nil {
+			counts[m.ID]++
+			byID[m.ID] = m
+		}
+	}
+	if counts["gemini-3.8-flash"] != 1 {
+		t.Fatalf("gemini-3.8-flash count = %d, want 1 synthesized bare family; models=%v", counts["gemini-3.8-flash"], counts)
+	}
+	if byID["gemini-3.8-flash"].DisplayName == "Custom 3.8 Flash" {
+		t.Fatalf("stale explicit alias must not claim the bare family; DisplayName=%q", byID["gemini-3.8-flash"].DisplayName)
+	}
+	if byID["gemini-3.8-flash-tiered"] == nil {
+		t.Fatalf("gemini-3.8-flash-tiered must remain published; models=%v", counts)
+	}
+}
