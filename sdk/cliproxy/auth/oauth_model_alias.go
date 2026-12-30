@@ -331,7 +331,29 @@ func (m *Manager) resolveOAuthModelAliasWithResult(auth *Auth, requestedModel st
 	if m != nil {
 		table, _ = m.oauthModelAlias.Load().(*OAuthModelAliasTable)
 	}
-	return table.Resolve(auth, requestedModel)
+	result := table.Resolve(auth, requestedModel)
+	// A stale explicit alias must not shadow a live bare family (t47027).
+	// The estate config aliases gemini-3.8-flash-high -> gemini-3.8-flash,
+	// but the Antigravity catalog no longer serves -high (only -tiered).
+	// Resolving the bare ID to -high made every attempt fail upstream with
+	// 404 "Requested entity was not found", even though the executor can
+	// resolve the bare family to the live tiered variant. When the alias
+	// target is absent from this credential's catalog and the requested ID
+	// is a bare Gemini family with a live variant, leave it unresolved
+	// here so bare-family resolution runs. Targets present in the catalog
+	// but excluded still resolve through the alias (issue 9082).
+	if result.UpstreamModel != "" && auth != nil && strings.EqualFold(strings.TrimSpace(auth.Provider), "antigravity") && AntigravityAliasTargetAbsent(auth, result.UpstreamModel) {
+		base := requestedModel
+		if parsed := thinking.ParseSuffix(requestedModel); parsed.ModelName != "" {
+			base = parsed.ModelName
+		}
+		if _, ok := AntigravityBareFamilyLiveVariant(auth, base); ok {
+			result.UpstreamModel = ""
+			result.OriginalAlias = ""
+			result.ForceMapping = false
+		}
+	}
+	return result
 }
 
 // lookupExactOAuthModelAlias reads the configured entry without suffix fallback or inheritance.

@@ -231,3 +231,53 @@ func TestSelectAntigravityModelBareGeminiFamilyInMemoryAndPersistedIssue9082(t *
 		}
 	})
 }
+
+func TestAntigravityStaleExplicitAliasSkippedAtExecution(t *testing.T) {
+	if errShutdown := kvstore.ShutdownLocal(); errShutdown != nil {
+		t.Fatal(errShutdown)
+	}
+	t.Cleanup(func() {
+		if errShutdown := kvstore.ShutdownLocal(); errShutdown != nil {
+			t.Error(errShutdown)
+		}
+	})
+
+	// Stale alias: catalog serves only the tiered variant, so the configured
+	// -high target is absent. Execution must keep the bare ID (t47027),
+	// letting SelectAntigravityModel resolve it to the live variant.
+	auth := &Auth{
+		ID:                          "issue-9082-stale-execution",
+		Provider:                    "antigravity",
+		Attributes:                  make(map[string]string),
+		Metadata:                    map[string]any{"refresh_token": "[hidden credential: secret value]"},
+		antigravityEnumRegistration: "reg-9082-stale-exec",
+	}
+	if !StoreAntigravityModelCatalog(t.Context(), auth, map[string]string{
+		"gemini-3.8-flash-tiered": "MODEL_PLACEHOLDER_M323",
+	}, nil, nil) {
+		t.Fatal("StoreAntigravityModelCatalog() = false")
+	}
+	cfg := &config.Config{
+		AuthDir: t.TempDir(),
+		OAuthModelAlias: map[string][]config.OAuthModelAlias{
+			"antigravity": {{Name: "gemini-3.8-flash-high", Alias: "gemini-3.8-flash", Fork: true}},
+		},
+	}
+	manager := NewManager(nil, nil, nil)
+	manager.SetConfig(cfg)
+	manager.SetOAuthModelAlias(cfg.OAuthModelAlias)
+
+	if got := manager.ResolveExecutionModel(auth, "gemini-3.8-flash"); got != "gemini-3.8-flash" {
+		t.Fatalf("ResolveExecutionModel(stale alias) = %q, want bare gemini-3.8-flash", got)
+	}
+	if got := manager.selectionModelForAuth(auth, "gemini-3.8-flash"); got != "gemini-3.8-flash" {
+		t.Fatalf("selectionModelForAuth(stale alias) = %q, want bare gemini-3.8-flash", got)
+	}
+	candidates, _, _, _ := manager.executionModelCandidatesWithAlias(auth, "gemini-3.8-flash")
+	if len(candidates) != 1 || candidates[0] != "gemini-3.8-flash" {
+		t.Fatalf("executionModelCandidatesWithAlias(stale alias) = %v, want [gemini-3.8-flash]", candidates)
+	}
+	if sel := SelectAntigravityModel(t.Context(), auth, "gemini-3.8-flash", "", cfg); sel.ID != "gemini-3.8-flash-tiered" || !sel.BareGeminiResolved {
+		t.Fatalf("SelectAntigravityModel(stale alias bare) = %+v, want gemini-3.8-flash-tiered resolved", sel)
+	}
+}
