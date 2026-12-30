@@ -3255,3 +3255,177 @@ func AntigravityEffectiveModelProbeBaseURLs(auth *Auth) []string {
 	}
 	return []string{antigravity.DailyAPIEndpoint}
 }
+
+// antigravityCatalogModelPresence reports whether modelID is present in this
+// credential's Antigravity catalog. Absent is only returned when a matched
+// catalog was read and does not contain the model; otherwise unknown, so
+// callers keep existing behaviour when no catalog is available.
+type antigravityCatalogModelPresence int
+
+const (
+	antigravityCatalogUnknown antigravityCatalogModelPresence = iota
+	antigravityCatalogPresent
+	antigravityCatalogAbsent
+)
+
+func antigravityCatalogContainsID(ids map[string]struct{}, catalogIDs []string, target string) antigravityCatalogModelPresence {
+	if len(ids) == 0 && len(catalogIDs) == 0 {
+		return antigravityCatalogUnknown
+	}
+	if _, ok := ids[target]; ok {
+		return antigravityCatalogPresent
+	}
+	for _, id := range catalogIDs {
+		if strings.EqualFold(id, target) {
+			return antigravityCatalogPresent
+		}
+	}
+	return antigravityCatalogAbsent
+}
+
+// antigravityCatalogPresenceForModel checks the in-memory snapshot first,
+// then the KV snapshot, then persisted catalog metadata — mirroring
+// SelectAntigravityModel's sources.
+func antigravityCatalogPresenceForModel(auth *Auth, modelID string) antigravityCatalogModelPresence {
+	if auth == nil || strings.TrimSpace(modelID) == "" {
+		return antigravityCatalogUnknown
+	}
+	key, scope, legacyScope, registration, homeScope, ok := antigravityModelEnumSnapshotLocation(auth)
+	if !ok {
+		return antigravityCatalogUnknown
+	}
+	target := strings.ToLower(strings.TrimSpace(modelID))
+	ctx := context.Background()
+
+	if matched, present := antigravityPresenceInLiveSnapshot(auth, key, scope, legacyScope, registration, homeScope, target, ctx); matched {
+		return present
+	}
+	if matched, present := antigravityPresenceInPersistedCatalog(auth, target); matched {
+		return present
+	}
+	return antigravityCatalogUnknown
+}
+
+func antigravityPresenceInLiveSnapshot(auth *Auth, key, scope, legacyScope, registration, homeScope, target string, ctx context.Context) (bool, antigravityCatalogModelPresence) {
+	if client, active, errClient := kvstore.CurrentKVClient(); active {
+		if errClient != nil {
+			return false, antigravityCatalogUnknown
+		}
+		snapshot, errRead := readAntigravityModelEnumDoc(ctx, client, key)
+		if errRead != nil || !antigravityModelEnumDocMatches(snapshot, scope, legacyScope, registration) {
+			return false, antigravityCatalogUnknown
+		}
+		models := snapshot.Get("models")
+		ids := make(map[string]struct{})
+		models.ForEach(func(k, _ ojson.Result) bool {
+			ids[strings.ToLower(strings.TrimSpace(k.Str))] = struct{}{}
+			return true
+		})
+		catIDs := parseAntigravityModelIDSetFromResult(snapshot, "catalogModelIds", "catalog_model_ids")
+		catalogList := make([]string, 0, len(catIDs))
+		for id := range catIDs {
+			catalogList = append(catalogList, id)
+		}
+		return true, antigravityCatalogContainsID(ids, catalogList, target)
+	}
+	if homeScope != "" {
+		return false, antigravityCatalogUnknown
+	}
+	entry, found := antigravityModelEnums.Get(key)
+	if !found {
+		return false, antigravityCatalogUnknown
+	}
+	snapshot := entry.Load()
+	if !snapshot.matches(scope, registration) {
+		return false, antigravityCatalogUnknown
+	}
+	ids := make(map[string]struct{}, len(snapshot.Models))
+	for id := range snapshot.Models {
+		ids[strings.ToLower(strings.TrimSpace(id))] = struct{}{}
+	}
+	return true, antigravityCatalogContainsID(ids, snapshot.CatalogModelIDs, target)
+}
+
+func antigravityPresenceInPersistedCatalog(auth *Auth, target string) (bool, antigravityCatalogModelPresence) {
+	if home.Current() != nil || auth.Attributes[AntigravityModelEnumHomeScopeAttribute] != "" || isAntigravityAICodeMetadataSuppressedForAuth(auth) {
+		return false, antigravityCatalogUnknown
+	}
+	doc, _, ok := matchedPersistedAntigravityCatalog(auth, nil)
+	if !ok {
+		return false, antigravityCatalogUnknown
+	}
+	models := parseAntigravityModelIDSetFromResult(doc, "model_ids", "")
+	if len(models) == 0 {
+		return false, antigravityCatalogUnknown
+	}
+	if _, present := models[target]; present {
+		return true, antigravityCatalogPresent
+	}
+	return true, antigravityCatalogAbsent
+}
+
+// AntigravityAliasTargetAbsent reports whether target is absent from this
+// credential's Antigravity catalog. Unknown catalogs report false.
+func AntigravityAliasTargetAbsent(auth *Auth, target string) bool {
+	return antigravityCatalogPresenceForModel(auth, target) == antigravityCatalogAbsent
+}
+
+// AntigravityBareFamilyLiveVariant resolves a bare Gemini family ID to a
+// variant present in this credential's catalog.
+func AntigravityBareFamilyLiveVariant(auth *Auth, modelID string) (string, bool) {
+	if auth == nil || !antigravitycatalog.IsBareGeminiFamilyID(modelID) {
+		return "", false
+	}
+	key, scope, legacyScope, registration, homeScope, ok := antigravityModelEnumSnapshotLocation(auth)
+	if !ok {
+		return "", false
+	}
+	ctx := context.Background()
+	if client, active, errClient := kvstore.CurrentKVClient(); active {
+		if errClient != nil {
+			return "", false
+		}
+		snapshot, errRead := readAntigravityModelEnumDoc(ctx, client, key)
+		if errRead != nil || !antigravityModelEnumDocMatches(snapshot, scope, legacyScope, registration) {
+			return "", false
+		}
+		models := snapshot.Get("models")
+		ids := make(map[string]struct{})
+		models.ForEach(func(k, _ ojson.Result) bool {
+			v := strings.ToLower(strings.TrimSpace(k.Str))
+			if v != "" {
+				ids[v] = struct{}{}
+			}
+			return true
+		})
+		for id := range parseAntigravityModelIDSetFromResult(snapshot, "catalogModelIds", "catalog_model_ids") {
+			ids[id] = struct{}{}
+		}
+		unavailable := parseAntigravityModelIDSetFromResult(snapshot, "unavailableModelIds", "unavailable_model_ids")
+		return resolveBareGeminiFamilyFromModelSet(modelID, "", ids, unavailable, nil)
+	}
+	if homeScope == "" {
+		if entry, found := antigravityModelEnums.Get(key); found {
+			if snapshot := entry.Load(); snapshot.matches(scope, registration) {
+				ids := make(map[string]struct{}, len(snapshot.Models)+len(snapshot.CatalogModelIDs))
+				for id := range snapshot.Models {
+					ids[strings.ToLower(strings.TrimSpace(id))] = struct{}{}
+				}
+				for _, id := range snapshot.CatalogModelIDs {
+					ids[strings.ToLower(strings.TrimSpace(id))] = struct{}{}
+				}
+				return resolveBareGeminiFamilyFromModelSet(modelID, "", ids, nil, nil)
+			}
+		}
+	}
+	if home.Current() != nil || auth.Attributes[AntigravityModelEnumHomeScopeAttribute] != "" || isAntigravityAICodeMetadataSuppressedForAuth(auth) {
+		return "", false
+	}
+	doc, _, okPersisted := matchedPersistedAntigravityCatalog(auth, nil)
+	if !okPersisted {
+		return "", false
+	}
+	models := parseAntigravityModelIDSetFromResult(doc, "model_ids", "")
+	unavailable := parseAntigravityModelIDSetFromResult(doc, "unavailable_model_ids", "unavailableModelIds")
+	return resolveBareGeminiFamilyFromModelSet(modelID, "", models, unavailable, nil)
+}
