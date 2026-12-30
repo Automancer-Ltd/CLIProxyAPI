@@ -24,10 +24,11 @@ now set as the machine's user environment variable from `~\.config\estate-hub\en
 `acpRegistry_devin`, `opencode` v2.7.0, `muse`, and `pi-hub` including
 `nexus-deepseek-v4.1-flash-ultrafast`. `dsh` is `0.4.0-rc.2` with the `headless` profile routed
 through the local hub forwarder (`http://127.0.0.1:8316/v1`, model `deepseek-v4.1-flash`; see
-[dsh headless hub route](#dsh-headless-hub-route) below) because BWS `AUT_DEEPSEEK_API_KEY` had
-balance -$0.01 (`QUOTA: Insufficient Balance`). On 30 Dec 2026 (`t47026`), `dsh --profile headless
-"Reply with the single word pong"` returned `pong` on `m6`, `auto-vps`, `auto-bee`, `auto-hst`,
-`auto-vault`, and `wasnewpc`; `omarchy` and `mbp` were offline.
+[dsh headless hub route](#dsh-headless-hub-route) below). The direct BWS `AUT_DEEPSEEK_API_KEY` has
+balance -$0.01 (`QUOTA: Insufficient Balance`), and the hub has no `deepseek-flash` alias that
+`dsh`'s built-in default asks for. On 30 Dec 2026 (`t47026`), `dsh --profile headless "Reply with
+the single word pong"` returned `pong` on `m6`, `auto-vps`, `auto-bee`, `auto-hst`, `auto-vault`,
+and `wasnewpc`; `omarchy` and `mbp` were offline.
 
 ## Where things are
 
@@ -115,7 +116,7 @@ environment variable from `~\.config\estate-hub\env` (30 Dec 2026, t44830).
 | `auto-vault` | `~/.t3` (:3773) | yes | yes | yes (`0.4.0-rc.2`, hub route pong 30 Dec, `t47026`) | `muse` + `devin` logins installed; `opencode-go` key refreshed |
 | `omarchy` | `~/.t3` (:3773) | yes | `claude` yes; `codex` fails missing `HUB_ACCESS_KEY` (mise wrapper shadows `~/.local/bin/codex`) | yes (`0.3.0-rc.4`, offline 30 Dec; hub route pending) | Uses mise installs for `devin`, `opencode` (2.6.7), `muse` |
 | `mbp` | `~/.t3` (:3773) | yes | `claude` yes; `codex` fails missing `HUB_ACCESS_KEY` (standalone symlink shadows `codex-hub-launcher`) | yes (`0.3.0-rc.4`, offline 30 Dec; hub route pending) | `opencode-go` key refreshed; OMP stays |
-| `wasnewpc` | `~/.t3` (:3774 serve, tailnet :3773) | yes (all 7 ready + pong, 30 Dec 2026, t44830) | `claude` yes; `codex` yes when the T3 server has `HUB_ACCESS_KEY` in its environment (user environment variable set 30 Dec 2026) | yes (`0.4.0-rc.2`, hub route pong 30 Dec, `t47026`) | `pi` 1.12.0 fixed (interrupted npm install left temp shims, no `pi` on PATH); `opencode` moved 1.15.12 -> v2.7.0 `@opencode/cli` (credential row `type:"key"`); DeepSeek ultrafast added to `~/.pi/agent/models.json` and answered; `antigravity` answered on `gemini-4-neon` (hub has no Gemini login for default `gemini-3.8-flash`); `devin` login at `AppData\Roaming\devin\credentials.toml`; `~/.agents/skills` at 936f6ee; OMP left alone |
+| `wasnewpc` | `~/.t3` (:3774 serve, tailnet :3773) | yes (all 7 ready + pong, 30 Dec 2026, t44830) | `claude` yes; `codex` yes when the T3 server has `HUB_ACCESS_KEY` in its environment (user environment variable set 30 Dec 2026) | yes (`0.4.0-rc.2`, `headless` profile from `m6`; hub route pong 30 Dec, `t47026`) | `pi` 1.12.0 fixed (interrupted npm install left temp shims, no `pi` on PATH); `opencode` moved 1.15.12 -> v2.7.0 `@opencode/cli` (credential row `type:"key"`); DeepSeek ultrafast added to `~/.pi/agent/models.json` and answered; `antigravity` answered on `gemini-4-neon` (hub has no Gemini login for default `gemini-3.8-flash`); `devin` login at `AppData\Roaming\devin\credentials.toml`; `~/.agents/skills` at 936f6ee; OMP left alone |
 
 The Claude instance on `auto-vps` starts with `USE_BUILTIN_RIPGREP=0` and a full PATH with
 `/opt/automancer/bin/agent-shims` first. The Claude and Codex config dirs link back to Waseem's
