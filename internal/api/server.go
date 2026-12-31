@@ -265,6 +265,8 @@ func NewServer(cfg *config.Config, authManager *auth.Manager, accessManager *sdk
 		go sweeper.RunTempSweeper(usageCtx)
 	}
 	s.mgmt.SetConfigReloadHook(optionState.configReloadHook)
+	s.mgmt.SetPluginModelRefreshHook(optionState.pluginModelRefreshHook)
+	s.mgmt.SetEnabledPluginsModelRefreshHook(optionState.enabledPluginsModelRefreshHook)
 	if optionState.localPassword != "" {
 		s.mgmt.SetLocalPassword(optionState.localPassword)
 	}

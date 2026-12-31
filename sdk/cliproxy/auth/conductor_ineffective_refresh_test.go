@@ -16,22 +16,21 @@ func TestIneffectiveRefreshDelayBacksOffToHalfRemaining(t *testing.T) {
 	}{
 		{"codex lead", CodexOuterRefreshLead, CodexOuterRefreshLead/2 - time.Minute, CodexOuterRefreshLead/2 + time.Minute},
 		{"short lived", 40 * time.Second, refreshIneffectiveBackoff, refreshIneffectiveBackoff},
-		{"already expired", -time.Minute, refreshIneffectiveBackoff, refreshIneffectiveBackoff},
+		// Already-expired tokens are due immediately; conductor_refresh applies refreshIneffectiveBackoff after an ineffective attempt.
+		{"already expired", -time.Minute, 0, 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			a := &Auth{Metadata: map[string]any{
-				"access_token": "opaque",
-				"expires_at":   now.Add(tc.expiresIn).UTC().Format(time.RFC3339),
-			}}
-			got := ineffectiveRefreshDelay(a, now)
+			lead := CodexOuterRefreshLead
+			next, ok := NextTokenRefresh(now, now, now.Add(tc.expiresIn), 0, &lead)
+			if !ok {
+				t.Fatal("NextTokenRefresh() reported no schedule")
+			}
+			got := next.Sub(now)
 			if got < tc.min || got > tc.max {
-				t.Fatalf("ineffectiveRefreshDelay() = %v, want between %v and %v", got, tc.min, tc.max)
+				t.Fatalf("NextTokenRefresh() delay = %v, want between %v and %v", got, tc.min, tc.max)
 			}
 		})
-	}
-	if got := ineffectiveRefreshDelay(nil, now); got != refreshIneffectiveBackoff {
-		t.Fatalf("ineffectiveRefreshDelay(nil) = %v, want %v", got, refreshIneffectiveBackoff)
 	}
 }
 
@@ -73,7 +72,8 @@ func TestSuccessfulIneffectiveRefreshBacksOffBeyondQuietWindow(t *testing.T) {
 	m.mu.RLock()
 	current := m.auths[a.ID].Clone()
 	m.mu.RUnlock()
-	delay := current.NextRefreshAfter.Sub(current.LastRefreshedAt)
+	check := m.antigravityRefreshPolicy(current).CredentialCheck(current, current.LastRefreshedAt, refreshCheckInterval, true, m.refreshCapabilities(current))
+	delay := check.Next.Sub(current.LastRefreshedAt)
 	if delay < CodexOuterRefreshLead/2-time.Minute || delay > CodexOuterRefreshLead/2+time.Minute {
 		t.Fatalf("next refresh in %v, want about half of %v", delay, CodexOuterRefreshLead)
 	}
