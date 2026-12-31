@@ -219,7 +219,7 @@ func (w *responsesWebsocketWriter) closeForUpstreamError(err error) (bool, error
 	if !w.closing.CompareAndSwap(false, true) {
 		return true, nil
 	}
-	if !w.lockForTerminalWrite() {
+	if !w.writeMu.TryLock() {
 		return true, w.conn.Close()
 	}
 	defer w.writeMu.Unlock()
