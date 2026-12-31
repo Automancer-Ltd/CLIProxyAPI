@@ -30,7 +30,9 @@ balance -$0.01 (`QUOTA: Insufficient Balance`), and the hub has no `deepseek-fla
 the single word pong"` returned `pong` on `m6`, `auto-vps`, `auto-bee`, `auto-hst`, `auto-vault`,
 and `wasnewpc`; `omarchy` and `mbp` were offline. On 31 Dec 2026 (`t47034`), `omarchy`
 (`0.4.0-rc.2`, verified that day) also answered `pong` (`rc=0`) with the same two files;
-`mbp` was still offline (last seen 2h ago on 30 Dec), so its hub route is still pending.
+`mbp` was still offline (last seen 2h ago on 30 Dec), so its hub route was still pending then.
+On 31 Dec 2026 (`t47107`), `mbp` (`0.3.0-rc.4`, verified that day) also answered `pong`
+(`rc=0`) with the same two files.
 
 ## Where things are
 
@@ -107,7 +109,7 @@ environment variable from `~\.config\estate-hub\env` (30 Dec 2026, t44830).
 | `grok` | Grok | disabled | Removed from picker 24 Dec 2026 (`t44816`); CLI/login files kept |
 | `cursor` | Grok Build | disabled | Retired/disabled |
 
-### Per-machine check matrix (24 Dec 2026; `wasnewpc` and `dsh` 30 Dec 2026)
+### Per-machine check matrix (24 Dec 2026; `wasnewpc` and `dsh` 30 Dec 2026; `mbp` 31 Dec 2026)
 
 | Machine | Active T3 home | All 5 added harnesses ready + pong | `claude` + `codex` | `dsh` installed | Notes |
 |---|---|---|---|---|---|
@@ -117,7 +119,7 @@ environment variable from `~\.config\estate-hub\env` (30 Dec 2026, t44830).
 | `auto-hst` | `~/.t3` (:3773) | yes | yes | yes (`0.4.0-rc.2`, hub route pong 30 Dec, `t47026`) | `devin` + `opencode-go` logins installed; `headless` profile initialized 30 Dec |
 | `auto-vault` | `~/.t3` (:3773) | yes | yes | yes (`0.4.0-rc.2`, hub route pong 30 Dec, `t47026`) | `muse` + `devin` logins installed; `opencode-go` key refreshed |
 | `omarchy` | `~/.t3` (:3773) | yes | `claude` yes; `codex` fails missing `HUB_ACCESS_KEY` (mise wrapper shadows `~/.local/bin/codex`) | yes (`0.4.0-rc.2`, hub route pong 31 Dec, `t47034`) | Uses mise installs for `devin`, `opencode` (2.6.7), `muse` |
-| `mbp` | `~/.t3` (:3773) | yes | `claude` yes; `codex` fails missing `HUB_ACCESS_KEY` (standalone symlink shadows `codex-hub-launcher`) | yes (`0.3.0-rc.4`, offline 30 Dec; hub route pending) | `opencode-go` key refreshed; OMP stays |
+| `mbp` | `~/.t3` (:3773) | yes | `claude` yes; `codex` fails missing `HUB_ACCESS_KEY` (standalone symlink shadows `codex-hub-launcher`) | yes (`0.3.0-rc.4`, hub route pong 31 Dec, `t47107`) | `opencode-go` key refreshed; OMP stays |
 | `wasnewpc` | `~/.t3` (:3774 serve, tailnet :3773) | yes (all 7 ready + pong, 30 Dec 2026, t44830) | `claude` yes; `codex` yes when the T3 server has `HUB_ACCESS_KEY` in its environment (user environment variable set 30 Dec 2026) | yes (`0.4.0-rc.2`, `headless` profile from `m6`; hub route pong 30 Dec, `t47026`) | `pi` 1.12.0 fixed (interrupted npm install left temp shims, no `pi` on PATH); `opencode` moved 1.15.12 -> v2.7.0 `@opencode/cli` (credential row `type:"key"`); DeepSeek ultrafast added to `~/.pi/agent/models.json` and answered; `antigravity` answered on `gemini-4-neon` (its default `gemini-3.8-flash` answered from 30 Dec 2026, `t47027`); `devin` login at `AppData\Roaming\devin\credentials.toml`; `~/.agents/skills` at 936f6ee; OMP left alone |
 
 The Claude instance on `auto-vps` starts with `USE_BUILTIN_RIPGREP=0` and a full PATH with
@@ -155,7 +157,8 @@ a project `.env`). Because the hub key is stored per machine in `~/.dsh/.env`, k
 30 Dec 2026, `m6`, `auto-vps`, `auto-bee`, `auto-hst`, `auto-vault`, and `wasnewpc` all answered
 `pong` (`rc=0`). `omarchy` was offline then; on 31 Dec 2026 (`t47034`) it answered `pong`
 (`rc=0`) as `0.4.0-rc.2` after the same two files were applied. `mbp` was still offline on
-31 Dec 2026; apply the same two files once it is back online. Factory `dsh-herdr` lanes are
+31 Dec 2026 then; later that day (`t47107`) it answered `pong` (`rc=0`) as `0.3.0-rc.4` after
+the same two files were applied. Factory `dsh-herdr` lanes are
 separate: they set `DSH_HOME` to a lane directory and route via the `hub` provider with
 `HUB_ACCESS_KEY` in the lane environment.
 
