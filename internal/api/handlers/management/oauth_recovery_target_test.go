@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/pluginhost"
+	sdkAuth "github.com/router-for-me/CLIProxyAPI/v8/sdk/auth"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
@@ -42,11 +43,16 @@ func TestRequestCodexTokenRecoveryRewritesNestedTargetFile(t *testing.T) {
 	router := gin.New()
 	router.GET("/codex-auth-url", func(c *gin.Context) {
 		c.Set(oauthSessionTargetContextKey, oauthRecoveryTarget{
-			AuthID:   "nested/account.json",
-			FileName: "account.json",
-			Path:     targetPath,
-			Provider: "codex",
-			Email:    "codex-test-code@example.test",
+			OAuthReauthorizationTarget: sdkAuth.OAuthReauthorizationTarget{
+				OAuthIdentity: sdkAuth.OAuthIdentity{
+					Provider: "codex",
+					Email:    "codex-test-code@example.test",
+				},
+				AuthID:   "nested/account.json",
+				FileName: "account.json",
+				Path:     targetPath,
+				Policy:   sdkAuth.OAuthFileCompatibility,
+			},
 		})
 		handler.RequestCodexToken(c)
 	})

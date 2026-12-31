@@ -3,13 +3,7 @@
 What this fork carries on top of `router-for-me/CLIProxyAPI`, and why. At each upstream sync, drop what upstream now
 covers, move what upstream relocated, and update this list in the same pull request
 ([estate-hub.md](estate-hub.md), "Upstream updates and m6 releases"). Started 15 Dec 2026 at the sync to upstream
-`466d4c96b` (t35178), last synced 25 Dec 2026 to `8dbe34fb5`, v8.1.37 (t44897); the 8 Dec sync (t33727) linked this file without adding it.
-
-## Upstream backports
-
-- Claude request headers (25 Dec 2026, upstream `b76f0ac03`): index the body once and reuse the results when
-  selecting Anthropic-Beta values. This avoids repeatedly scanning long tool histories. Drop this entry when
-  the next upstream sync includes the commit.
+`466d4c96b` (t35178), synced 25 Dec 2026 to `8dbe34fb5`, v8.1.37 (t44897), last synced 31 Dec 2026 to `7579374b5`, v8.1.44 (t47462); the 8 Dec sync (t33727) linked this file without adding it.
 
 ## Routing and accounts
 
@@ -53,7 +47,6 @@ covers, move what upstream relocated, and update this list in the same pull requ
 
 - **Codex rejected grant**: a forced refresh that finds only an already-rejected grant answers "sign in again"
   instead of returning the stale token. Upstream's planner covers it only when the grant has a known expiry.
-- **Ineffective-refresh backoff** by remaining validity (t25903).
 - **Portable auth folder** (`internal/config/config_yaml.go`): a config save keeps `~` in `auth-dir`, so the config mirrored
   to a backup hub still points at that host's folder (#61, automancer-ops `docs/hub-failover.md`).
 
@@ -99,6 +92,9 @@ covers, move what upstream relocated, and update this list in the same pull requ
   The flag covers our own logins only. A Unified record can still arrive through the exported Unified SDK calls, a
   stored browser session marked unified, an `OAuthClient` passed to `BuildAntigravityAuthWithTier`, a credential
   upload, a file placed in the auth folder or a metadata patch: do not use or import one until then.
+- Antigravity: stale explicit aliases whose source model is absent from the credential's catalog no longer block
+  synthesizing or routing a live bare Gemini family (t47027; publication half ported into
+  `sdk/cliproxy/modelcatalog/publication/antigravity.go` at the v8.1.44 sync).
 - OpenCode Go: a concurrency-limit 429 is a short retry, not quota (#90).
 - OpenAI-compatible: content lists are flattened into `content` and `reasoning_content` (t29368).
 - Devin: pre-header connection resets, and Envoy's 503 for one, retry on the same login; array `type` keywords in tool
@@ -125,6 +121,14 @@ covers, move what upstream relocated, and update this list in the same pull requ
 - `scripts/estate-build.sh` builds both release candidates (15 Dec 2026).
 - `docs/estate-hub.md`, `docs/estate-hub-plan.md`, `docs/t3-code.md`, this file.
 
+## Dropped at the 31 Dec 2026 sync (v8.1.44, t47462)
+
+- **Claude request header indexing backport** (`cf5070862`): now in upstream as `b76f0ac03`.
+- **Ineffective-refresh backoff** (`ineffectiveRefreshDelay` in `conductor_refresh.go`, t25903): now in upstream as
+  `91168178b` (`expiryRefreshDue` across `NextTokenRefresh`, `CredentialCheck`, Codex outer/SIWC, and Home refresh
+  plans). `conductor_ineffective_refresh_test.go` checks the scheduling contract on upstream's code and stays.
+- **Local `nocopy_invariant_test.go` entry for `sdk/cliproxy/session/identity.go`**: now in upstream as `c3f69e849`.
+
 ## Dropped at the 25 Dec 2026 sync
 
 - **Shared hub credential authority** (`internal/hubauth`, `cmd/hub-native`, `cmd/hub-preflight`, `RunHubRefresh`,
@@ -144,7 +148,6 @@ covers, move what upstream relocated, and update this list in the same pull requ
 
 - `internal/runtime/executor/estate_review_regression_test.go`: the reviews' refresh findings (15 Dec 2026).
 - `internal/api/middleware/error_log_finalization_alloc_test.go`: a failure leaves only a summary here (25 Dec 2026).
-- `internal/util/nocopy_invariant_test.go`: records upstream's own hasher scratch copy, which fails this test upstream too.
 
 - `internal/home` `TestEnsureClientsWaitsForPreviousTargetClose`: 10 s instead of 1 s to see `ensureClients`
   continue, which a loaded full-suite run missed (15 Dec 2026).
