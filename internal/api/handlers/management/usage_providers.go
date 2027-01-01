@@ -49,6 +49,20 @@ type usageResult struct {
 	windows []coreauth.UsageWindow
 	headers http.Header
 	partial bool
+	// declaredWindows names the main windows the response explicitly declared:
+	// a complete window object, an explicit null window (Codex's
+	// secondary_window on Pro logins is null, as is Claude's five_hour on
+	// accounts with no session limit), or a Claude window at 0% with no
+	// reset. A window the response omitted or left malformed is absent, so
+	// completeness follows what the provider declared, never a plan name
+	// (t47579).
+	declaredWindows map[string]bool
+	// openWindows are declared windows that are open with no reset time yet:
+	// Claude windows (main or model-scoped) reporting 0% with resets_at null
+	// or absent, as a recorded idle response does for five_hour. They carry
+	// no reset for display; the early-reset release path gives them a reset
+	// one window length ahead, the same accounting consume-first uses.
+	openWindows []coreauth.UsageWindow
 	// signals are quota signals in the credential's own format (Devin), observed like headers.
 	signals map[string]string
 	balance *usageBalance
@@ -287,16 +301,44 @@ func formatUsageFloat(value float64) string {
 	return strconv.FormatFloat(value, 'f', -1, 64)
 }
 
+// claudeWindowMinutes is the length of a named Claude main window.
+func claudeWindowMinutes(name string) float64 {
+	if name == "7d" {
+		return usageWeekMinutes
+	}
+	return 300
+}
+
 // parseClaudeUsage maps /api/oauth/usage onto the rate-limit headers Claude
 // sends on responses (utilization as a 0-1 fraction, reset as Unix seconds).
 // Model-scoped weekly limits become extra windows.
 func parseClaudeUsage(body gjson.Result) usageResult {
-	result := usageResult{headers: http.Header{}}
+	result := usageResult{headers: http.Header{}, declaredWindows: map[string]bool{}}
 	for _, window := range []struct{ key, name string }{{"five_hour", "5h"}, {"seven_day", "7d"}} {
 		value := body.Get(window.key)
-		reset := usageTime(value.Get("resets_at"))
+		// An explicit null bucket is a declared window with no limit (a
+		// verified Max account reports five_hour: null beside a running
+		// weekly window), so the read still declares it. A missing key
+		// declares nothing.
+		if value.Exists() && value.Type == gjson.Null {
+			result.declaredWindows[window.name] = true
+			continue
+		}
 		utilization := value.Get("utilization")
-		if !value.IsObject() || !utilization.Exists() || reset.IsZero() {
+		if !value.IsObject() || !utilization.Exists() {
+			continue
+		}
+		result.declaredWindows[window.name] = true
+		reset := usageTime(value.Get("resets_at"))
+		if reset.IsZero() {
+			// 0% with no reset is an unstarted window (a recorded idle reply:
+			// five_hour {utilization 0, resets_at null}); open, never partial.
+			// Any other figure without a reset is still partial below.
+			if utilization.Float() == 0 {
+				result.openWindows = append(result.openWindows, coreauth.UsageWindow{WindowMinutes: claudeWindowMinutes(window.name)})
+				continue
+			}
+			result.partial = true
 			continue
 		}
 		prefix := "anthropic-ratelimit-unified-" + window.name + "-"
@@ -305,12 +347,21 @@ func parseClaudeUsage(body gjson.Result) usageResult {
 	}
 	for _, window := range []struct{ key, label string }{{"seven_day_opus", "Opus"}, {"seven_day_sonnet", "Sonnet"}} {
 		if value := body.Get(window.key); value.IsObject() {
-			if !value.Get("utilization").Exists() || usageTime(value.Get("resets_at")).IsZero() {
+			if !value.Get("utilization").Exists() {
+				result.partial = true
+				continue
+			}
+			reset := usageTime(value.Get("resets_at"))
+			if reset.IsZero() {
+				if value.Get("utilization").Float() == 0 {
+					result.openWindows = append(result.openWindows, coreauth.UsageWindow{Label: window.label, WindowMinutes: usageWeekMinutes})
+					continue
+				}
 				result.partial = true
 				continue
 			}
 			result.windows = append(result.windows, coreauth.UsageWindow{Label: window.label, UsedPercent: value.Get("utilization").Float(),
-				WindowMinutes: usageWeekMinutes, ResetAt: usageTime(value.Get("resets_at"))})
+				WindowMinutes: usageWeekMinutes, ResetAt: reset})
 		}
 	}
 	for _, limit := range body.Get("limits").Array() {
@@ -318,12 +369,21 @@ func parseClaudeUsage(body gjson.Result) usageResult {
 		if limit.Get("kind").String() != "weekly_scoped" || name == "" || strings.EqualFold(name, "all models") {
 			continue
 		}
-		if !limit.Get("percent").Exists() || usageTime(limit.Get("resets_at")).IsZero() {
+		if !limit.Get("percent").Exists() {
+			result.partial = true
+			continue
+		}
+		reset := usageTime(limit.Get("resets_at"))
+		if reset.IsZero() {
+			if limit.Get("percent").Float() == 0 {
+				result.openWindows = append(result.openWindows, coreauth.UsageWindow{Label: name + " only", WindowMinutes: usageWeekMinutes})
+				continue
+			}
 			result.partial = true
 			continue
 		}
 		result.windows = append(result.windows, coreauth.UsageWindow{Label: name + " only", UsedPercent: limit.Get("percent").Float(),
-			WindowMinutes: usageWeekMinutes, ResetAt: usageTime(limit.Get("resets_at"))})
+			WindowMinutes: usageWeekMinutes, ResetAt: reset})
 	}
 	return result
 }
@@ -331,12 +391,27 @@ func parseClaudeUsage(body gjson.Result) usageResult {
 // parseCodexUsage maps /backend-api/wham/usage onto the x-codex-* headers Codex
 // sends on responses. Per-model additional limits become extra windows.
 func parseCodexUsage(body gjson.Result) usageResult {
-	result := usageResult{plan: body.Get("plan_type").String(), headers: http.Header{}}
-	for _, window := range []struct{ key, prefix string }{{"primary_window", "x-codex-primary-"}, {"secondary_window", "x-codex-secondary-"}} {
+	result := usageResult{plan: body.Get("plan_type").String(), headers: http.Header{}, declaredWindows: map[string]bool{}}
+	rateLimit := body.Get("rate_limit")
+	for _, window := range []struct{ key, name, prefix string }{{"primary_window", "primary", "x-codex-primary-"}, {"secondary_window", "secondary", "x-codex-secondary-"}} {
 		value := body.Get("rate_limit." + window.key)
+		// An explicit null window is declared and carries no limit: Pro
+		// logins answer secondary_window: null beside a weekly primary
+		// (t47579). A missing key, or a window object without its used
+		// figure, declares nothing complete.
+		if value.Exists() && value.Type == gjson.Null {
+			if rateLimit.IsObject() {
+				result.declaredWindows[window.name] = true
+			}
+			continue
+		}
 		usedPercent := value.Get("used_percent")
 		if !value.IsObject() || !usedPercent.Exists() {
 			continue
+		}
+		result.declaredWindows[window.name] = true
+		if usageTime(value.Get("reset_at")).IsZero() && !value.Get("reset_after_seconds").Exists() {
+			result.partial = true
 		}
 		result.headers.Set(window.prefix+"used-percent", formatUsageFloat(usedPercent.Float()))
 		if seconds := value.Get("limit_window_seconds").Float(); seconds > 0 {
@@ -347,6 +422,9 @@ func parseCodexUsage(body gjson.Result) usageResult {
 		} else if after := value.Get("reset_after_seconds"); after.Exists() {
 			result.headers.Set(window.prefix+"reset-after-seconds", formatUsageFloat(after.Float()))
 		}
+	}
+	if !rateLimit.IsObject() {
+		result.partial = true
 	}
 	// The credit balance a Pro or Team account can spend past its included
 	// window (a granted pool such as the ChatGPT Pro credits, t10647). The
