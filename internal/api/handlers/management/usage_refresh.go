@@ -411,11 +411,10 @@ func (h *Handler) pollUsage(ctx context.Context, auth *coreauth.Auth, fetch usag
 	// A complete, newer account usage read can prove an upstream quota reset
 	// moved. Capture the 429 watermark before observing this read's headers.
 	quotaBefore, _ := h.authManager.GetByID(auth.ID)
-	if quotaBefore != nil && (usageKind(auth) == "codex" || usageKind(auth) == "claude") && completeAccountUsageRead(auth, result) {
-		observed := coreauth.Auth{Provider: auth.Provider}
-		observed.Quota.ObserveResponseHeadersForProvider(auth.Provider, result.headers, now)
-		windows := append(coreauth.QuotaUsageWindows(observed.Quota), result.windows...)
-		h.authManager.ReleaseCredentialQuotaAfterUsageRead(auth.ID, quotaBefore.Quota.ObservedAt, now, windows)
+	if quotaBefore != nil && (usageKind(auth) == "codex" || usageKind(auth) == "claude") {
+		if _, windows, complete := accountUsageWindows(auth, result, now); complete {
+			h.authManager.ReleaseCredentialQuotaAfterUsageRead(auth.ID, quotaBefore.Quota.ObservedAt, now, windows)
+		}
 	}
 	if len(result.headers) > 0 {
 		h.authManager.ObserveQuota(auth.ID, result.headers, now)
@@ -438,37 +437,120 @@ func (h *Handler) pollUsage(ctx context.Context, auth *coreauth.Auth, fetch usag
 	return record
 }
 
+// completeAccountUsageRead reports whether a poll read every window the
+// provider declared, so it can prove an early reset. Completeness follows
+// the parser's declared windows (t47579): an explicit null secondary (Codex
+// Pro) or null five_hour (a Claude account with no session limit) is
+// complete, and a Claude window at 0% with no reset is an open, unstarted
+// window. A window the response omitted or left malformed declares nothing
+// complete, and a read the parser marked partial never completes. No plan
+// name is consulted.
 func completeAccountUsageRead(auth *coreauth.Auth, result usageResult) bool {
-	if auth == nil || result.partial || len(result.headers) == 0 {
-		return false
+	declared, windows, ok := accountUsageWindows(auth, result, time.Now())
+	return ok && len(declared) > 0 && len(windows) > 0
+}
+
+// accountUsageWindows returns the windows a complete read proves open and
+// not full, with unstarted Claude windows given a reset one window length
+// ahead of now (the consume-first accounting for a just-reset window) so
+// the release check can see the blocked reset moved. The second result is
+// false for a partial, stale-shaped or kind-mismatched read.
+func accountUsageWindows(auth *coreauth.Auth, result usageResult, now time.Time) ([]string, []coreauth.UsageWindow, bool) {
+	if auth == nil || result.partial {
+		return nil, nil, false
 	}
 	kind := usageKind(auth)
-	var required []struct{ used, reset, resetAfter string }
+	var declared []string
+	var open []coreauth.UsageWindow
 	if kind == "codex" {
-		required = []struct{ used, reset, resetAfter string }{
-			{"X-Codex-Primary-Used-Percent", "X-Codex-Primary-Reset-At", "X-Codex-Primary-Reset-After-Seconds"},
-			{"X-Codex-Secondary-Used-Percent", "X-Codex-Secondary-Reset-At", "X-Codex-Secondary-Reset-After-Seconds"},
+		for _, name := range []string{"primary", "secondary"} {
+			if !result.declaredWindows[name] {
+				return nil, nil, false
+			}
+			declared = append(declared, name)
 		}
 	} else if kind == "claude" {
-		required = []struct{ used, reset, resetAfter string }{
-			{"Anthropic-Ratelimit-Unified-5h-Utilization", "Anthropic-Ratelimit-Unified-5h-Reset", ""},
-			{"Anthropic-Ratelimit-Unified-7d-Utilization", "Anthropic-Ratelimit-Unified-7d-Reset", ""},
+		for _, name := range []string{"5h", "7d"} {
+			if !result.declaredWindows[name] {
+				return nil, nil, false
+			}
+			declared = append(declared, name)
 		}
 	} else {
-		return false
+		return nil, nil, false
 	}
-	for _, window := range required {
-		if strings.TrimSpace(result.headers.Get(window.used)) == "" ||
-			(strings.TrimSpace(result.headers.Get(window.reset)) == "" && (window.resetAfter == "" || strings.TrimSpace(result.headers.Get(window.resetAfter)) == "")) {
-			return false
+	if kind == "codex" {
+		for _, window := range []struct{ used, reset, resetAfter string }{
+			{"X-Codex-Primary-Used-Percent", "X-Codex-Primary-Reset-At", "X-Codex-Primary-Reset-After-Seconds"},
+			{"X-Codex-Secondary-Used-Percent", "X-Codex-Secondary-Reset-At", "X-Codex-Secondary-Reset-After-Seconds"},
+		} {
+			used := strings.TrimSpace(result.headers.Get(window.used))
+			if used == "" {
+				continue
+			}
+			reset := strings.TrimSpace(result.headers.Get(window.reset))
+			after := strings.TrimSpace(result.headers.Get(window.resetAfter))
+			if reset == "" && after == "" {
+				return nil, nil, false
+			}
+			percent, errParse := strconv.ParseFloat(used, 64)
+			if errParse != nil || percent < 0 || percent >= 100 {
+				return nil, nil, false
+			}
+			var resetAt time.Time
+			if seconds, errReset := strconv.ParseInt(reset, 10, 64); errReset == nil {
+				resetAt = time.Unix(seconds, 0).UTC()
+			} else if seconds, errAfter := strconv.ParseFloat(after, 64); errAfter == nil && !now.IsZero() {
+				resetAt = now.Add(time.Duration(seconds * float64(time.Second)))
+			} else {
+				return nil, nil, false
+			}
+			open = append(open, coreauth.UsageWindow{UsedPercent: percent, ResetAt: resetAt})
 		}
+	} else {
+		for _, window := range []struct{ used, reset string }{
+			{"Anthropic-Ratelimit-Unified-5h-Utilization", "Anthropic-Ratelimit-Unified-5h-Reset"},
+			{"Anthropic-Ratelimit-Unified-7d-Utilization", "Anthropic-Ratelimit-Unified-7d-Reset"},
+		} {
+			used := strings.TrimSpace(result.headers.Get(window.used))
+			if used == "" {
+				continue
+			}
+			reset := strings.TrimSpace(result.headers.Get(window.reset))
+			if reset == "" {
+				return nil, nil, false
+			}
+			fraction, errParse := strconv.ParseFloat(used, 64)
+			if errParse != nil || fraction < 0 || fraction*100 >= 100 {
+				return nil, nil, false
+			}
+			seconds, errReset := strconv.ParseInt(reset, 10, 64)
+			if errReset != nil {
+				return nil, nil, false
+			}
+			open = append(open, coreauth.UsageWindow{UsedPercent: fraction * 100, ResetAt: time.Unix(seconds, 0).UTC()})
+		}
+	}
+	for _, window := range result.openWindows {
+		if window.UsedPercent != 0 {
+			return nil, nil, false
+		}
+		resetAt := window.ResetAt
+		if resetAt.IsZero() {
+			if now.IsZero() || window.WindowMinutes <= 0 {
+				continue
+			}
+			resetAt = now.Add(time.Duration(window.WindowMinutes) * time.Minute)
+		}
+		open = append(open, coreauth.UsageWindow{Label: window.Label, UsedPercent: 0, WindowMinutes: window.WindowMinutes, ResetAt: resetAt})
 	}
 	for _, window := range result.windows {
 		if window.ResetAt.IsZero() || window.UsedPercent < 0 || window.UsedPercent >= 100 {
-			return false
+			return nil, nil, false
 		}
+		open = append(open, window)
 	}
-	return true
+	return declared, open, true
 }
 
 // usageLiveWindows returns the windows whose reset is still ahead.

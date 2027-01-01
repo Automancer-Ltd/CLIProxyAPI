@@ -162,11 +162,136 @@ func TestCompleteAccountUsageReadRejectsPartialWindows(t *testing.T) {
 	if completeAccountUsageRead(codexAuth, partialCodex) {
 		t.Fatal("partial Codex account usage read was accepted")
 	}
+	// A Codex Pro login answers one weekly window with secondary_window null
+	// (t47579): that explicit null is complete, while a missing key or a
+	// null rate_limit is not.
+	proCodex := parseCodexUsage(gjson.Parse(`{"plan_type":"pro","rate_limit":{"primary_window":{"used_percent":0,"limit_window_seconds":604800,"reset_at":4102444800},"secondary_window":null}}`))
+	if !completeAccountUsageRead(codexAuth, proCodex) {
+		t.Fatal("single-window Codex Pro read with null secondary was rejected")
+	}
+	missingSecondary := parseCodexUsage(gjson.Parse(`{"rate_limit":{"primary_window":{"used_percent":0,"reset_at":4102444800}}}`))
+	if completeAccountUsageRead(codexAuth, missingSecondary) {
+		t.Fatal("Codex read with secondary key missing was accepted")
+	}
+	noRateLimit := parseCodexUsage(gjson.Parse(`{"plan_type":"pro"}`))
+	if completeAccountUsageRead(codexAuth, noRateLimit) {
+		t.Fatal("Codex read with no rate_limit was accepted")
+	}
+	noReset := parseCodexUsage(gjson.Parse(`{"rate_limit":{"primary_window":{"used_percent":0},"secondary_window":null}}`))
+	if completeAccountUsageRead(codexAuth, noReset) {
+		t.Fatal("Codex window without a reset was accepted")
+	}
+	fullCodex := parseCodexUsage(gjson.Parse(`{"rate_limit":{"primary_window":{"used_percent":100,"reset_at":4102444800},"secondary_window":null}}`))
+	if completeAccountUsageRead(codexAuth, fullCodex) {
+		t.Fatal("full Codex window was accepted as open")
+	}
 
 	claudeAuth := &coreauth.Auth{Provider: "claude"}
 	partialClaude := parseClaudeUsage(gjson.Parse(`{"five_hour":{"utilization":0,"resets_at":"2029-12-31T00:00:00Z"},"seven_day":{"resets_at":"2030-01-01T00:00:00Z"}}`))
 	if completeAccountUsageRead(claudeAuth, partialClaude) {
 		t.Fatal("partial Claude account usage read was accepted")
+	}
+	// A recorded idle Claude reply (five_hour 0% with resets_at null beside a
+	// running weekly window) is complete and open; so is five_hour: null
+	// beside a weekly window. A nonzero figure with no reset stays partial.
+	idleClaude := parseClaudeUsage(gjson.Parse(`{"five_hour":{"utilization":0,"resets_at":null},"seven_day":{"utilization":40,"resets_at":"2029-12-31T00:00:00Z"}}`))
+	if !completeAccountUsageRead(claudeAuth, idleClaude) {
+		t.Fatal("Claude 0% five_hour with null reset was rejected")
+	}
+	nullClaude := parseClaudeUsage(gjson.Parse(`{"five_hour":null,"seven_day":{"utilization":40,"resets_at":"2029-12-31T00:00:00Z"}}`))
+	if !completeAccountUsageRead(claudeAuth, nullClaude) {
+		t.Fatal("Claude null five_hour beside weekly window was rejected")
+	}
+	missingSevenDay := parseClaudeUsage(gjson.Parse(`{"five_hour":{"utilization":0,"resets_at":null}}`))
+	if completeAccountUsageRead(claudeAuth, missingSevenDay) {
+		t.Fatal("Claude read with seven_day missing was accepted")
+	}
+	nonzeroNoReset := parseClaudeUsage(gjson.Parse(`{"five_hour":{"utilization":5,"resets_at":null},"seven_day":{"utilization":40,"resets_at":"2029-12-31T00:00:00Z"}}`))
+	if completeAccountUsageRead(claudeAuth, nonzeroNoReset) {
+		t.Fatal("Claude nonzero window with no reset was accepted")
+	}
+}
+
+// Through the real parser and refresh path, a single-window Codex Pro read
+// (secondary_window: null) after an early reset releases the credential
+// cooldown; partial, full and stale-shaped reads keep it (t47579).
+func TestUsageRefreshReleasesCredentialQuotaAfterEarlyReset(t *testing.T) {
+	t.Setenv("MANAGEMENT_PASSWORD", "")
+	for _, tc := range []struct {
+		name      string
+		provider  string
+		body      string
+		fetcher   string
+		wantClear bool
+	}{
+		{
+			name:     "codex pro null secondary releases",
+			provider: "codex", fetcher: "codex", wantClear: true,
+			body: `{"plan_type":"pro","rate_limit":{"primary_window":{"used_percent":0,"limit_window_seconds":604800,"reset_at":4102444800},"secondary_window":null}}`,
+		},
+		{
+			name:     "codex missing secondary keeps",
+			provider: "codex", fetcher: "codex",
+			body: `{"plan_type":"pro","rate_limit":{"primary_window":{"used_percent":0,"limit_window_seconds":604800,"reset_at":4102444800}}}`,
+		},
+		{
+			name:     "codex full window keeps",
+			provider: "codex", fetcher: "codex",
+			body: `{"plan_type":"pro","rate_limit":{"primary_window":{"used_percent":100,"limit_window_seconds":604800,"reset_at":4102444800},"secondary_window":null}}`,
+		},
+		{
+			name:     "claude idle five hour releases",
+			provider: "claude", fetcher: "claude", wantClear: true,
+			body: `{"five_hour":{"utilization":0,"resets_at":null},"seven_day":{"utilization":40,"resets_at":"2100-01-01T00:00:00Z"}}`,
+		},
+		{
+			name:     "claude partial keeps",
+			provider: "claude", fetcher: "claude",
+			body: `{"five_hour":{"resets_at":"2100-01-01T00:00:00Z"},"seven_day":{"utilization":40,"resets_at":"2100-01-01T00:00:00Z"}}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Now().UTC().Truncate(time.Second)
+			observedAt := now.Add(-time.Hour)
+			blockedUntil := now.Add(24 * time.Hour)
+			// The blocked reset sits before every reset the read declares, so
+			// only a complete, open read can have moved it later.
+			if tc.provider == "claude" {
+				blockedUntil = time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)
+			}
+			original := usageFetchers[tc.fetcher]
+			t.Cleanup(func() { usageFetchers[tc.fetcher] = original })
+			body := gjson.Parse(tc.body)
+			usageFetchers[tc.fetcher] = func(context.Context, *http.Client, *coreauth.Auth, string) (usageResult, error) {
+				if tc.provider == "claude" {
+					return parseClaudeUsage(body), nil
+				}
+				return parseCodexUsage(body), nil
+			}
+			cfg := &config.Config{AuthDir: t.TempDir()}
+			cfg.Routing.UsageRefresh.Interval = "10m"
+			manager := coreauth.NewManager(nil, nil, nil)
+			id := tc.fetcher + "-pro.json"
+			if _, errRegister := manager.Register(context.Background(), &coreauth.Auth{
+				ID: id, Provider: tc.provider, Metadata: map[string]any{"access_token": "access"},
+				Quota:       coreauth.QuotaState{Exceeded: true, Reason: "credential_quota", NextRecoverAt: blockedUntil, ObservedAt: observedAt},
+				ModelStates: map[string]*coreauth.ModelState{"model": {Quota: coreauth.QuotaState{Exceeded: true, Reason: "quota", NextRecoverAt: blockedUntil.Add(24 * time.Hour)}}},
+			}); errRegister != nil {
+				t.Fatalf("register: %v", errRegister)
+			}
+			h := NewHandlerWithoutConfigFilePath(cfg, manager)
+			h.refreshUsage(context.Background(), now)
+			current, _ := manager.GetByID(id)
+			if tc.wantClear && current.Quota.Reason == "credential_quota" {
+				t.Fatalf("credential_quota kept after complete open read: %+v windows=%+v", current.Quota, h.usage.get(id).Windows)
+			}
+			if !tc.wantClear && current.Quota.Reason != "credential_quota" {
+				t.Fatalf("credential_quota cleared by incomplete/full read: %+v", current.Quota)
+			}
+			if current.ModelStates["model"].Quota.Reason != "quota" {
+				t.Fatalf("independent model quota changed: %+v", current.ModelStates["model"].Quota)
+			}
+		})
 	}
 }
 
